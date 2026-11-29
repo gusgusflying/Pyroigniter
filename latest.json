@@ -1,7 +1,7 @@
 {
-  "version": "3.16",
-  "versionCode": 21,
-  "apk": "apk/PyroIgniter-v3.16.apk",
-  "size": 7073832,
-  "notes": "PyroIgniter phone app 3.16\n\n- Shows keep the igniter settings set in the desktop app (2.6) when you edit and save them on the phone.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.17",
+  "versionCode": 22,
+  "apk": "apk/PyroIgniter-v3.17.apk",
+  "size": 7090216,
+  "notes": "PyroIgniter phone app 3.17\n\n- New look to match the desktop app: PyroIgniter header with the burst logo and safety badge, flame-orange and red tabs (Boxes is now Fire), desktop colours and badges.\n- Fire: each box shows its raw numbers (status age, key and pack volts, continuity mask, owner, sync, show, firmware), and the log has millisecond times and colours.\n- Shows: banner, cover art drawn from each show's effects, mini timeline and status pills.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

@@ -1,5 +1,9 @@
 package com.gus.pyroigniter.ui
 
+import androidx.compose.ui.text.withStyle
+
+import androidx.compose.foundation.layout.size
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -48,7 +52,9 @@ import com.gus.pyroigniter.IgniterViewModel
 import com.gus.pyroigniter.UiState
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    FIRE("Boxes", AppIcons.Flame), SHOWS("Shows", AppIcons.Sparkle), PLAN("Plan", AppIcons.Plan), PLAY("Play", AppIcons.Play)
+    FIRE("Fire", AppIcons.Flame), SHOWS("Shows", AppIcons.Sparkle), PLAN("Plan", AppIcons.Plan), PLAY("Play", AppIcons.Play);
+    /** Fire is red, the show side is flame orange: the desktop's tab colours. */
+    val color get() = if (this == FIRE) Red else Flame
 }
 
 @Composable
@@ -58,7 +64,12 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
 
     PyroTheme {
         Column(Modifier.fillMaxSize().background(Bg)) {
-            Header(ui, vm, store, Modifier.statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp))
+            Header(ui, vm, store, Modifier
+                .background(androidx.compose.ui.graphics.Brush.horizontalGradient(when {
+                    ui.anyLive || ui.anyShowActive -> listOf(Color(0xFF4A1515), Color(0xFF1A0D0D))
+                    else -> listOf(Color(0xFF1C1410), Color(0xFF0B0D0F))
+                }))
+                .statusBarsPadding().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp))
             AnimatedVisibility(ui.dryRun) { DryRunStrip() }
             // While anything is counting down or running, ABORT ALL stays pinned on every tab.
             AnimatedVisibility(ui.anyShowActive, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -77,8 +88,8 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
             }
             store.Prompt(ui)
             StashPrompt(ui, vm)
-            HorizontalDivider(color = Color(0xFF22282E))
-            NavigationBar(containerColor = Color(0xFF14181C), tonalElevation = 0.dp) {
+            HorizontalDivider(color = Line)
+            NavigationBar(containerColor = Color(0xFF0B0D0F), tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t.ordinal,
@@ -87,8 +98,8 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
                         icon = { Icon(t.icon, contentDescription = t.label) },
                         label = { Text(t.label, style = MaterialTheme.typography.labelMedium) },
                         colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = Accent.copy(alpha = 0.18f),
-                            selectedIconColor = Accent, selectedTextColor = Accent,
+                            indicatorColor = t.color.copy(alpha = 0.2f),
+                            selectedIconColor = t.color, selectedTextColor = t.color,
                             unselectedIconColor = Muted, unselectedTextColor = Muted,
                         ),
                     )
@@ -142,10 +153,13 @@ private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter
     var menu by remember { mutableStateOf(false) }
     var dryDialog by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        LogoMark(32.dp)
+        androidx.compose.foundation.Canvas(Modifier.size(30.dp)) { drawBurst(1f) }
         HSpace(10.dp)
         Column(Modifier.weight(1f)) {
-            Text("PyroIgniter", style = MaterialTheme.typography.titleLarge, color = Color.White)
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White)) { append("Pyro") }
+                withStyle(androidx.compose.ui.text.SpanStyle(color = Flame)) { append("Igniter") }
+            }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             val c = ui.connectedBoxes
             val (txt, col) = when {
                 ui.anyShowActive -> "SHOW LIVE" to Red
@@ -162,6 +176,8 @@ private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter
                 Text(txt, color = col, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }
+        if (ui.dryRun) { Badge("DRY RUN", Amber); HSpace(6.dp) }
+        Badge(if (ui.safetyOn) "SAFETY ON" else "SAFETY OFF", if (ui.safetyOn) Green else Red)
         Box {
             AppIconButton(AppIcons.More, "Menu") { menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

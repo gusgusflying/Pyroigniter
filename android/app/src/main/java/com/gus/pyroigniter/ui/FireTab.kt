@@ -195,14 +195,7 @@ private fun BoxCard(ui: UiState, b: BoxState, vm: IgniterViewModel, mode: FireMo
         }
         if (!b.connected) return@Panel
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Stat("Key", if (b.board.keyIn) "IN" else "OUT", if (b.board.keyIn) Amber else Green)
-            Stat("Continuity", "${(1..b.board.channels).count { b.board.cont(it) }}/${b.board.channels}")
-            val bv = b.board.battery; val bp = b.board.batPct
-            Stat("Battery", when { bv == null -> "—"; bp >= 0 -> "%.1f V %d%%".format(bv, bp); else -> "%.1f V".format(bv) },
-                 when { bv == null || bp < 0 -> Color.White; bp < 20 -> Red; bp <= 50 -> Amber; else -> Green })
-            Stat("Show", if (b.board.showLoaded) "${b.board.showCount} cues" else "none")
-        }
+        RawNumbers(b)
         if (b.board.fw < 3) Text("Old firmware on this box — flash v3 for countdown and the fuse guard.", color = Amber, fontSize = 12.sp)
         if (b.board.batteryLow) Text("⚠ Battery low (${b.board.batPct}%) — charge or swap the firing battery", color = Red, fontSize = 12.sp)
         if (b.board.queued > 0) Text("Fuse guard: ${b.board.queued} channel(s) waiting for a free slot", color = Amber, fontSize = 12.sp)
@@ -364,6 +357,31 @@ private fun CountdownFirePanel(ui: UiState, vm: IgniterViewModel) {
     }
 }
 
+/** Every number the box reports, monospace, like the desktop's Fire tab. */
+@Composable
+private fun RawNumbers(b: BoxState) {
+    val bs = b.board
+    val now = android.os.SystemClock.elapsedRealtime()
+    val ch = bs.channels.takeIf { it > 0 } ?: 8
+    val contList = (1..ch).filter { bs.cont(it) }
+    @Composable fun row(k: String, v: String, c: Color = Color.White) = Row {
+        Text(k.padEnd(7), color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+        Text(v, color = c, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Bg).padding(10.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        row("link", "Bluetooth" + (b.type?.let { " · ${it.label}" } ?: ""))
+        row("status", if (b.statusAt == 0L) "none yet" else "${now - b.statusAt} ms ago", if (b.statusFresh) Color.White else Amber)
+        row("key", (if (bs.keyIn) "IN" else "out") + " · %.2f V".format(bs.batteryV), if (bs.keyIn) Color.White else Muted)
+        row("pack", (if (bs.packV >= 0) "%.2f V".format(bs.packV) else "--") + (if (bs.batPct >= 0) " · ${bs.batPct} %" else "") + (b.batType?.let { " · $it" } ?: ""),
+            when { bs.batPct in 0 until 20 -> Red; bs.batPct in 20..50 -> Amber; else -> Color.White })
+        row("cont", "0x%X".format(bs.contMask) + " · " + (if (contList.isEmpty()) "none" else contList.joinToString(" ")) + " / $ch")
+        row("owner", when (bs.owner) { 1 -> "phone"; 2 -> "desktop"; else -> "none" } + " · queue ${bs.queued}")
+        if (bs.showActive || bs.syncErrMs != 0L) row("sync", "${bs.syncErrMs} ms")
+        row("show", if (bs.showLoaded) "${bs.showCount} cues · ${bs.showDurMs} ms" + (if (bs.showActive) " · t ${bs.showMs}" else "") else "none loaded")
+        row("fw", (b.release ?: "fw${bs.fw}") + " · " + when (b.hw) { "heltec_v3" -> "heltec_v3"; "devkit" -> "devkit"; else -> "?" })
+    }
+}
+
 @Composable
 fun EventLog(lines: List<String>) {
     if (lines.isEmpty()) return
@@ -374,7 +392,12 @@ fun EventLog(lines: List<String>) {
             Spacer(Modifier.weight(1f))
             Text(if (open) "Hide" else "Show (${lines.size})", color = Accent, fontSize = 13.sp)
         }
-        if (!open) Text(lines.first(), color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-        else lines.take(30).forEach { Text(it, color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+        @Composable fun line(l: String, max: Int = Int.MAX_VALUE) = Text(l, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = max, color = when {
+            "✗" in l || "refused" in l.lowercase() -> Red
+            "⚠" in l || "✋" in l -> Amber
+            "✓" in l -> Green
+            else -> Color(0xFFC9D1D9)
+        })
+        if (!open) line(lines.first(), 1) else lines.take(80).forEach { line(it) }
     }
 }

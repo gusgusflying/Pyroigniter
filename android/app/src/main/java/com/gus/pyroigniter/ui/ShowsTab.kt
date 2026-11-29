@@ -1,5 +1,9 @@
 package com.gus.pyroigniter.ui
 
+import androidx.compose.material3.ButtonDefaults
+
+import androidx.compose.foundation.layout.height
+
 import androidx.compose.foundation.background
 import com.gus.pyroigniter.show.Snap
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,8 +98,23 @@ private fun ShowList(ui: UiState, vm: IgniterViewModel, onShare: (String, String
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Banner: the same warm banner as the desktop's library
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF3A1A0C), Color(0xFF2A1430), Color(0xFF14181C))))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.size(48.dp)) { drawBurst(1f) }
+            Column(Modifier.weight(1f)) {
+                Text("Your shows", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("${ui.shows.size} show${if (ui.shows.size == 1) "" else "s"} · ${ui.shows.sumOf { sh -> sh.effects.map { it.box to it.channel }.distinct().size }} cues",
+                     color = Color(0xFFE0C9B8), fontSize = 13.sp)
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { onEdit(vm.newShow().id) }, modifier = Modifier.weight(1f)) { Text("+ New show") }
+            Button(onClick = { onEdit(vm.newShow().id) }, modifier = Modifier.weight(1f),
+                   colors = ButtonDefaults.buttonColors(containerColor = Flame, contentColor = Color.Black)) { Text("+ New show", fontWeight = FontWeight.Bold) }
             OutlinedButton(onClick = { showImport = true }) { Text("Import") }
         }
         if (ui.shows.isEmpty()) {
@@ -106,15 +125,22 @@ private fun ShowList(ui: UiState, vm: IgniterViewModel, onShare: (String, String
             val plan = remember(s) { Planner.plan(s) }
             val selected = s.id == ui.selectedShowId
             var menu by remember { mutableStateOf(false) }
-            Panel(Modifier.clickable { onEdit(s.id) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s.name + if (selected) "  ✓" else "", color = Color.White,
-                             fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("${s.effects.size} effects · ${plan.channelsUsed} cues · " +
-                             (if (s.rig.boxes > 1) "${s.rig.boxes} boxes · " else "") +
-                             Planner.formatTime(plan.showLengthS), color = Muted, fontSize = 13.sp)
-                        if (plan.hasErrors) Text("Has errors — open to fix", color = Red, fontSize = 12.sp)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBg)
+                       .border(if (selected) 2.dp else 0.dp, if (selected) Flame else Color.Transparent, RoundedCornerShape(14.dp))
+                       .clickable { onEdit(s.id) }) {
+                ShowCover(s, Modifier.fillMaxWidth().height(92.dp))
+                Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(s.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+                        Text("${Planner.formatTime(plan.showLengthS)} · ${plan.channelsUsed} cues · ${s.effects.size} effects" +
+                             (if (s.rig.boxes > 1) " · ${s.rig.boxes} boxes" else ""), color = Muted, fontSize = 12.sp)
+                        MiniTimeline(s, Modifier.fillMaxWidth().height(22.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val warns = plan.issues.count { it.severity == com.gus.pyroigniter.show.Severity.WARNING }
+                            StatusPill(when { plan.hasErrors -> "Has errors"; warns > 0 -> "$warns warning${if (warns == 1) "" else "s"}"; else -> "Plan OK" },
+                                       when { plan.hasErrors -> Red; warns > 0 -> Amber; else -> Green })
+                            if (selected) StatusPill("Plan / Play", Flame)
+                        }
                     }
                     Box {
                         AppIconButton(AppIcons.More, "Show menu", tint = Muted) { menu = true }
@@ -693,4 +719,45 @@ private fun RigDialog(initial: RigSettings, onDismiss: () -> Unit, onSave: (RigS
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+
+/** Cover art drawn from the show itself (same as the desktop): one burst per product, in its channel colour. */
+@Composable
+private fun ShowCover(s: Show, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val seed = s.id.hashCode()
+        val hue = ((seed ushr 3) % 360).toFloat().let { if (it < 0) it + 360 else it }
+        drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.hsv(hue, 0.55f, 0.22f), Color(0xFF0D0F12))))
+        val rnd = java.util.Random(seed.toLong())
+        repeat(26) { drawCircle(Color.White.copy(alpha = 0.25f + rnd.nextFloat() * 0.4f), 0.8f + rnd.nextFloat() * 1.5f, Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height * 0.8f)) }
+        val items = s.effects.distinctBy { it.itemId }.take(6).ifEmpty { listOf(Effect(channel = 1)) }
+        items.forEachIndexed { i, e ->
+            val cx = size.width * (0.12f + 0.76f * ((i + 0.5f) / items.size)) + (rnd.nextFloat() - 0.5f) * 40f
+            val cy = size.height * (0.30f + rnd.nextFloat() * 0.35f)
+            val r = size.height * (0.16f + rnd.nextFloat() * 0.16f)
+            val col = channelColor(e.channel)
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(col.copy(alpha = 0.35f), Color.Transparent), Offset(cx, cy), r * 1.4f), r * 1.4f, Offset(cx, cy))
+            for (k in 0 until 14) {
+                val a = (k * 2 * Math.PI / 14) + i
+                val dx = Math.cos(a).toFloat(); val dy = Math.sin(a).toFloat()
+                drawLine(col.copy(alpha = 0.85f), Offset(cx + dx * r * 0.25f, cy + dy * r * 0.25f), Offset(cx + dx * r, cy + dy * r), strokeWidth = 3f)
+                drawCircle(Color.White.copy(alpha = 0.8f), 3f, Offset(cx + dx * r * 1.05f, cy + dy * r * 1.05f))
+            }
+            drawCircle(Color.White.copy(alpha = 0.9f), r * 0.10f, Offset(cx, cy))
+        }
+    }
+}
+
+@Composable
+private fun MiniTimeline(s: Show, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier.clip(RoundedCornerShape(4.dp)).background(Bg)) {
+        val end = (s.effects.maxOfOrNull { it.effectTimeS + it.durationS } ?: 0.0).coerceAtLeast(10.0)
+        s.effects.forEach { e ->
+            val x0 = (e.effectTimeS / end * size.width).toFloat()
+            val w = (e.durationS / end * size.width).toFloat().coerceAtLeast(3f)
+            val y = ((e.channel - 1) % 4) * size.height / 4
+            drawRect(channelColor(e.channel).copy(alpha = 0.85f), Offset(x0, y), androidx.compose.ui.geometry.Size(w, size.height / 4 - 1))
+        }
+    }
 }

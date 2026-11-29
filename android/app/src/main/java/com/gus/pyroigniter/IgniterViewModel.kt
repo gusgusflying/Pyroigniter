@@ -45,6 +45,8 @@ data class BoardStatus(
     val fw: Int = 2,
     val packV: Float = -1f,          // firing battery from box firmware 4.3+ ("bat"); -1 = can't tell
     val batPct: Int = -1,            // its charge % (from the box's info line, "bp")
+    val owner: Int = 0,              // 0 none, 1 phone, 2 desktop ("own")
+    val syncErrMs: Long = 0,         // last clock-sync error ("sy")
 ) {
     /** Battery volts: the box's own reading (4.3+), else the key-side voltage while the key is in. */
     val battery: Float? get() = packV.takeIf { it >= 0 } ?: batteryV.takeIf { keyIn && it > 0 }
@@ -72,6 +74,8 @@ data class BoxState(
     val fired: Set<Int> = emptySet(),
     val signature: String? = null,     // signature of the show part this box has verified
     val release: String? = null,       // box firmware release from its info line (4.2+)
+    val hw: String? = null,            // "heltec_v3" | "devkit" (info line)
+    val batType: String? = null,       // "sla" | "lifepo4" | "lipo3s" (info line)
 ) {
     val connected get() = link == BleManager.Link.READY
     val armed get() = board.state == "ARMED"
@@ -188,7 +192,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     private val stashLater = mutableSetOf<Pair<String, Long>>()
     private val stashChunk = mutableMapOf<String, CompletableDeferred<JSONObject>>()
     private var stashJob: kotlinx.coroutines.Job? = null
-    private val time = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     // advanced mode
     private val musicPlayer = MusicPlayer(app)
@@ -300,6 +304,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
             "pk" -> conductor.onProbeReply(address, j, atNanos)
             "info" -> {             // box firmware 4.2+: board, release, battery charge
                 if (j.has("bp")) updateBox(address) { it.copy(board = it.board.copy(batPct = j.optInt("bp", -1))) }
+                updateBox(address) { it.copy(hw = j.optString("hw").ifEmpty { it.hw }, batType = j.optString("bt").ifEmpty { it.batType }) }
                 j.optString("ver").takeIf { it.isNotEmpty() && it != box.release }?.let { v -> updateBox(address) { it.copy(release = v) } }
                 // 4.4+: the box may be holding a show from the desktop app. Ask once per connection.
                 if (releaseAtLeast(j.optString("ver"), "4.4.0") && address !in stashAsked && !sim.has(address)) {
@@ -326,6 +331,8 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                     fw = j.optInt("fw", 2),
                     packV = if (j.has("bat")) j.optDouble("bat", -1.0).toFloat() else -1f,
                     batPct = boxOf(address)?.board?.batPct ?: -1,
+                    owner = j.optInt("own", 0),
+                    syncErrMs = j.optLong("sy", 0),
                 )
                 updateBox(address) {
                     it.copy(board = b, statusFresh = true, statusAt = now,

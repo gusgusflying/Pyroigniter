@@ -47,11 +47,15 @@ import kotlinx.coroutines.launch
 
 val Bg = Color(0xFF101214)
 val CardBg = Color(0xFF1B1F23)
-val Green = Color(0xFF2E7D32)
+val Green = Color(0xFF43A047)
 val Amber = Color(0xFFF9A825)
-val Red = Color(0xFFC62828)
+val Red = Color(0xFFE53935)
 val Muted = Color(0xFF8A939C)
 val Accent = Color(0xFF4FC3F7)
+// same as the desktop app
+val Flame = Color(0xFFFF7A1A)
+val CardBg2 = Color(0xFF23282D)
+val Line = Color(0xFF30363C)
 val DryRunPurple = Color(0xFF5E35B1)
 val DryRunLight = Color(0xFFB39DDB)
 

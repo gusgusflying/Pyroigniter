@@ -135,9 +135,24 @@ fun LiveBanner(ui: UiState, onAbort: () -> Unit) {
 
 @Composable
 fun StatePill(state: String, extra: String? = null) {
-    val c = when (state) { "SAFE" -> Green; "ARMED", "COUNTDOWN", "SHOW" -> Red; else -> Color(0xFF555B61) }
-    Box(Modifier.clip(RoundedCornerShape(50)).background(c).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Text(state + (extra?.let { " · $it" } ?: ""), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    val c = when (state) { "SAFE" -> Green; "ARMED", "COUNTDOWN", "SHOW" -> Red; else -> Muted }
+    Badge(state + (extra?.let { " · $it" } ?: ""), c)
+}
+
+/** Outlined tinted label, the same as the desktop app's. */
+@Composable
+fun Badge(text: String, color: Color) {
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.2f))
+            .border(1.dp, color, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** Rounded status pill (show cards), as on the desktop. */
+@Composable
+fun StatusPill(text: String, color: Color) {
+    Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.18f)).padding(horizontal = 10.dp, vertical = 3.dp)) {
+        Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
