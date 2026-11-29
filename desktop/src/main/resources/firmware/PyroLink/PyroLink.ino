@@ -55,7 +55,7 @@ constexpr int PIN_LED      = 2;
 #endif
 
 constexpr int      FW_VERSION       = 1;      // protocol generation
-#define FW_RELEASE "1.4.0"                     // this build (the desktop updater compares it)
+#define FW_RELEASE "1.5.0"                     // this build (the desktop updater compares it)
 constexpr uint32_t SERIAL_BAUD      = 460800;
 constexpr int      MAX_BOXES        = 16;     // box numbers 1..16
 constexpr uint32_t HOST_TIMEOUT_MS  = 3000;
@@ -111,7 +111,7 @@ struct Box {
   uint32_t lLastRx = 0, lLastPoll = 0;
   bool     lHeard = false;
   int8_t   lCap = -1;             // box has working LoRa: 1 yes, 0 no (DevKit / radio failed), -1 not told yet
-  char     info[128] = {0};       // the box's last {"t":"info"} line (re-sent for LoRa-path boxes)
+  char     info[200] = {0};       // the box's last {"t":"info"} line (re-sent for LoRa-path boxes)
   uint32_t infoSent = 0;
   int8_t   lrssi = 0, lsnr = 0;
   bool     lHave = false;         // `last` is a valid baseline for building events
@@ -134,7 +134,7 @@ static int32_t  lastClkErr = 0;
 static int64_t nowUs() { return esp_timer_get_time(); }
 static int32_t masterMs() { return clkRun ? (int32_t)((nowUs() - clkT0us) / 1000) : 0; }
 
-static char lineBuf[256];
+static char lineBuf[1280];            // long enough for one OTA DATA line (800 bytes, base64)
 static int  lineLen = 0;
 
 static bool netLive(const Box& x) { return x.used && x.netLastRx && millis() - x.netLastRx < BOX_TIMEOUT_MS; }
@@ -473,6 +473,155 @@ static void serviceLora() {}
 #endif
 
 // ============================== FROM PC =====================================
+// ============================== FIRMWARE RELAY (OTA) ========================
+// The desktop sends a box's new firmware in blocks over USB; this relays each block to the
+// box over ESP-NOW (PN_OTA frames, 200 bytes each), resending until the box confirms it,
+// then answers the desktop with where the box is: {"t":"ota","b":N,"op":...,"st":S,"next":X}.
+// One box at a time. st: 0 ok, 1..9 the box's own codes (PyroNet.h), 20 not reachable
+// on ESP-NOW, 21 no answer, 22 another update is running, 23 bad request.
+#include <mbedtls/base64.h>
+constexpr int      OTA_BLOCK        = 800;
+constexpr uint32_t OTA_DATA_WAIT_MS = 150;
+constexpr int      OTA_DATA_TRIES   = 15;
+enum OtaPhase : uint8_t { OTA_IDLE = 0, OTA_BEGIN_WAIT, OTA_DATA_SEND, OTA_DATA_WAIT, OTA_END_WAIT };
+static struct {
+  int      b = 0;                 // box being updated (0 = none)
+  OtaPhase phase = OTA_IDLE;
+  PnOtaBegin begin = {};
+  uint8_t  buf[OTA_BLOCK];
+  uint32_t off = 0, len = 0, cursor = 0, boxNext = 0;
+  uint32_t sentAt = 0, lastRx = 0;
+  uint32_t rewoundTo = 0xFFFFFFFF, rewoundAt = 0;
+  int      tries = 0;
+} ota;
+
+static void otaReply(int b, const char* op, int st, uint32_t next) {
+  char o[96];
+  snprintf(o, sizeof(o), "{\"t\":\"ota\",\"b\":%d,\"op\":\"%s\",\"st\":%d,\"next\":%lu}", b, op, st, (unsigned long)next);
+  hostLine(o);
+}
+
+static bool otaReachable(int b) { return b >= 1 && b <= MAX_BOXES && netLive(boxes[b]) && boxes[b].path == VIA_NET; }
+
+static void otaSendCtl(uint8_t op) {
+  if (op == PN_OTA_BEGIN) sendRaw(ota.b, PN_OTA, 0, &ota.begin, sizeof(ota.begin));
+  else { uint8_t o = op; sendRaw(ota.b, PN_OTA, 0, &o, 1); }
+  ota.sentAt = millis();
+}
+
+// One DATA frame from ota.cursor. Returns false if ESP-NOW was busy (try again next pass).
+static bool otaSendFrame() {
+  const uint32_t end = ota.off + ota.len;
+  const uint32_t n = min<uint32_t>(PN_OTA_CHUNK, end - ota.cursor);
+  uint8_t f[sizeof(PnOtaData) + PN_OTA_CHUNK];
+  PnOtaData d = { PN_OTA_DATA, (uint8_t)(ota.cursor + n >= end ? 1 : 0), ota.cursor };
+  memcpy(f, &d, sizeof(d));
+  memcpy(f + sizeof(d), ota.buf + (ota.cursor - ota.off), n);
+  Box& x = boxes[ota.b];
+  if (!pnSend(x.mac, PN_OTA, (uint8_t)ota.b, ++x.txCtr, 0, f, sizeof(d) + n, x.nonce)) return false;
+  ota.cursor += n;
+  return true;
+}
+
+static void otaFinish(const char* op, int st) { otaReply(ota.b, op, st, ota.boxNext); if (st != 0 || strcmp(op, "end") == 0 || strcmp(op, "abort") == 0) ota.b = 0; ota.phase = OTA_IDLE; }
+
+static int hexNib(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+static void onOtaLine(char* p) {
+  int b = (int)strtol(p, &p, 10);
+  while (*p == ' ') p++;
+  if (b < 1 || b > MAX_BOXES) { otaReply(b, "?", 23, 0); return; }
+  if (ota.b && ota.b != b) { otaReply(b, "?", 22, 0); return; }
+  if (strncmp(p, "ABORT", 5) == 0) {
+    ota.b = b;
+    if (otaReachable(b)) otaSendCtl(PN_OTA_ABORT);
+    otaFinish("abort", 0); return;
+  }
+  if (!otaReachable(b)) { otaReply(b, "?", 20, 0); ota.b = 0; ota.phase = OTA_IDLE; return; }
+  if (ota.phase != OTA_IDLE) { otaReply(b, "?", 22, ota.boxNext); return; }
+  if (strncmp(p, "BEGIN ", 6) == 0) {
+    char* q = p + 6;
+    const uint32_t size = strtoul(q, &q, 10);
+    while (*q == ' ') q++;
+    if (strlen(q) < 64) { otaReply(b, "begin", 23, 0); return; }
+    PnOtaBegin bg = { PN_OTA_BEGIN, size, {0} };
+    for (int i = 0; i < 32; i++) {
+      const int hi = hexNib(q[2 * i]), lo = hexNib(q[2 * i + 1]);
+      if (hi < 0 || lo < 0) { otaReply(b, "begin", 23, 0); return; }
+      bg.sha[i] = (uint8_t)(hi << 4 | lo);
+    }
+    ota.b = b; ota.begin = bg; ota.boxNext = 0; ota.tries = 1; ota.phase = OTA_BEGIN_WAIT;
+    otaSendCtl(PN_OTA_BEGIN);
+    return;
+  }
+  if (strncmp(p, "DATA ", 5) == 0 && ota.b == b) {
+    char* q = p + 5;
+    const uint32_t off = strtoul(q, &q, 10);
+    while (*q == ' ') q++;
+    size_t n = 0;
+    if (mbedtls_base64_decode(ota.buf, sizeof(ota.buf), &n, (const uint8_t*)q, strlen(q)) != 0 || n == 0) { otaReply(b, "data", 23, ota.boxNext); return; }
+    ota.off = off; ota.len = n; ota.cursor = max(off, min(ota.boxNext, off + (uint32_t)n)); ota.tries = 1;
+    if (ota.cursor >= off + n) ota.cursor = off;      // the box says it has it all: send the last frame again to hear so
+    ota.phase = OTA_DATA_SEND;
+    return;
+  }
+  if (strncmp(p, "END", 3) == 0 && ota.b == b) { ota.tries = 1; ota.phase = OTA_END_WAIT; otaSendCtl(PN_OTA_END); return; }
+  otaReply(b, "?", 23, ota.boxNext);
+}
+
+static void onOtaAck(int b, const PnOtaAck& a) {
+  if (b != ota.b) return;
+  ota.lastRx = millis();
+  ota.boxNext = a.next;
+  switch (ota.phase) {
+    case OTA_BEGIN_WAIT: if (a.op == PN_OTA_BEGIN) otaFinish("begin", a.status); break;
+    case OTA_END_WAIT:   if (a.op == PN_OTA_END)   otaFinish("end", a.status); break;
+    case OTA_DATA_SEND:
+    case OTA_DATA_WAIT: {
+      if (a.op != PN_OTA_DATA) break;
+      if (a.status != PN_OTA_OK) { otaFinish("data", a.status); break; }
+      const uint32_t end = ota.off + ota.len;
+      if (a.next >= end || a.next < ota.off) { otaFinish("data", 0); break; }   // done, or the desktop must resend from `next`
+      // A frame was lost: resend from there (once per gap; later frames report the same gap).
+      if (a.next < ota.cursor && (a.next != ota.rewoundTo || millis() - ota.rewoundAt > 60)) {
+        ota.cursor = a.next; ota.phase = OTA_DATA_SEND; ota.rewoundTo = a.next; ota.rewoundAt = millis();
+      }
+      break;
+    }
+    default: break;
+  }
+}
+
+static void serviceOta() {
+  if (!ota.b) return;
+  const uint32_t now = millis();
+  if (ota.phase != OTA_IDLE && !otaReachable(ota.b)) { otaFinish(ota.phase == OTA_END_WAIT ? "end" : ota.phase == OTA_BEGIN_WAIT ? "begin" : "data", 20); return; }
+  switch (ota.phase) {
+    case OTA_BEGIN_WAIT:
+      if (now - ota.sentAt > 400) { if (++ota.tries > 8) otaFinish("begin", 21); else otaSendCtl(PN_OTA_BEGIN); }
+      break;
+    case OTA_END_WAIT:
+      if (now - ota.sentAt > 2500) { if (++ota.tries > 4) otaFinish("end", 21); else otaSendCtl(PN_OTA_END); }
+      break;
+    case OTA_DATA_SEND:
+      for (int k = 0; k < 2 && ota.cursor < ota.off + ota.len; k++) if (!otaSendFrame()) break;
+      if (ota.cursor >= ota.off + ota.len) { ota.phase = OTA_DATA_WAIT; ota.sentAt = now; }
+      break;
+    case OTA_DATA_WAIT:
+      if (now - ota.sentAt > OTA_DATA_WAIT_MS) {
+        if (++ota.tries > OTA_DATA_TRIES) { otaFinish("data", 21); break; }
+        // No answer: resend from where the box last said it was (or the last frame, to ask again).
+        const uint32_t end = ota.off + ota.len;
+        ota.cursor = (ota.boxNext >= ota.off && ota.boxNext < end) ? ota.boxNext : (end - min<uint32_t>(ota.len, PN_OTA_CHUNK));
+        ota.phase = OTA_DATA_SEND;
+      }
+      break;
+    default:
+      if (now - ota.lastRx > 30000 && now - ota.sentAt > 30000) ota.b = 0;   // the desktop went away mid-update
+      break;
+  }
+}
+
 static void onClk(const char* arg) {
   if (strcmp(arg, "STOP") == 0) { clkRun = false; return; }
   const long target = atol(arg);
@@ -513,6 +662,7 @@ static void onHostLine(char* s) {
     report();
     return;
   }
+  if (strncmp(s, "OTA ", 4) == 0) { onOtaLine(s + 4); return; }
   if (s[0] == '@') {
     char* p = s + 1;
     int b = (int)strtol(p, &p, 10);
@@ -579,7 +729,9 @@ static void processRadio() {
     x.rxCtr = h.ctr; x.netLastRx = it.atMs; x.nrssi = it.rssi;
     x.nrssiAvg = x.nrssiAvg * 0.8f + it.rssi * 0.2f;
     if (!wasLive && !x.reported) { x.reported = true; hostEvt("box_join", b); }
-    if (h.type == PN_ACK) {
+    if (h.type == PN_OTA_ACK) {
+      if (h.len == sizeof(PnOtaAck)) { PnOtaAck a; memcpy(&a, p, sizeof(a)); onOtaAck(b, a); }
+    } else if (h.type == PN_ACK) {
       if (x.qCount && x.q[x.qHead].seq == h.seq) popHead(b, true);
     } else if (h.type == PN_TEXT) {
       if (h.seq) sendRaw(b, PN_ACK, h.seq, nullptr, 0);
@@ -606,7 +758,7 @@ static void serviceBoxes() {
       x.reported = false; flushQueue(b); x.lHave = false; hostEvt("box_lost", b);
       continue;
     }
-    if (x.path == VIA_LORA && x.info[0] && boxLive(x) && now - x.infoSent >= 3000) { x.infoSent = now; char o[160]; snprintf(o, sizeof(o), "@%d %s", b, x.info); hostLine(o); }
+    if (x.path == VIA_LORA && x.info[0] && boxLive(x) && now - x.infoSent >= 3000) { x.infoSent = now; char o[216]; snprintf(o, sizeof(o), "@%d %s", b, x.info); hostLine(o); }
     if (x.path == VIA_NET && netLive(x) && x.qCount && now - x.sentAt >= RETRY_MS) {
       if (x.tries >= RETRY_MAX) {
         // ESP-NOW can't get it through. With the LoRa backup on, hand it to LoRa instead of failing.
@@ -810,6 +962,7 @@ void loop() {
   if (now - lastBeacon >= (clkRun ? BEACON_RUN_MS : BEACON_IDLE_MS)) { lastBeacon = now; sendBeacons(); }
   updatePaths();
   serviceBoxes();
+  serviceOta();
   if (now - lastReport >= REPORT_MS) { lastReport = now; report(); }
 
   digitalWrite(PIN_LED, clkRun ? ((now / 100) % 2) : (hostAlive ? HIGH : ((now / 1000) % 2)));

@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
@@ -53,6 +54,12 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
     var boxChannels by mutableStateOf<Map<Int, Int>>(emptyMap())
 
     private val alerted = HashSet<String>()
+
+    companion object {
+        /** First releases that can do radio updates. */
+        const val RADIO_BOX = "4.7.0"
+        const val RADIO_LINK = "1.5.0"
+    }
     private var watching = false
 
     // ---------------------------------------------------------------- what needs updating
@@ -121,7 +128,8 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
     private fun radioAlerts() {
         for (b in radioBoxesNeedingUpdate) {
             if (alerted.add("radio:${b.no}:${b.release}"))
-                fire.say("⬆ ${b.label} runs firmware ${b.release ?: "older than 4.2"}; ${Bundle.box} is available — plug it in by USB to update")
+                fire.say("⬆ ${b.label} runs firmware ${b.release ?: "older than 4.2"}; ${Bundle.box} is available — " +
+                    (if (radioBlocker(b.no) == null) "update it over the radio in Fire panel → Firmware" else "plug it in by USB to update"))
         }
     }
 
@@ -215,6 +223,104 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
             if (!tools.upload(port, fqbn, outDir, ::out) { f, ph, d -> prog(f?.let { 0.60f + it * 0.35f }, "Step 2/3 · $ph", d) }) { out("✗ Upload failed. Hold the board's BOOT/PRG button while it says 'Connecting…' if it keeps failing."); return false }
             out("✓ Upload done")
             return true
+        } finally { tmp.deleteRecursively() }
+    }
+
+    // ---------------------------------------------------------------- over the radio (box 4.7+, PyroLink 1.5+)
+    /** Why box [no] can't be updated over the radio right now, or null. */
+    fun radioBlocker(no: Int): String? {
+        val b = fire.box(no) ?: return "Box $no isn't linked"
+        return when {
+            busy != null -> "$busy…"
+            fire.simulated -> "Not in a dry run"
+            !fire.connected -> "Connect the PyroLink first"
+            Release.older(fire.linkRelease, RADIO_LINK) -> "Update the PyroLink to ${Bundle.link} first (USB)"
+            !b.online -> "${b.label} isn't linked"
+            b.via != com.gus.pyroigniter.desktop.fire.Via.ESPNOW -> "${b.label} is on LoRa; radio updates need ESP-NOW"
+            Release.older(b.release, RADIO_BOX) || b.ota == null -> "${b.label} needs one USB update first (to ${Bundle.box})"
+            b.ota == false -> "${b.label} has the old flash layout: update it by USB once"
+            Board.of(b.hw) == null -> "${b.label} didn't say which board it is"
+            fire.run != null -> "A show is running"
+            fire.anyLive -> "Disarm everything first"
+            b.board.state != "SAFE" -> "${b.label} is ${b.board.state} — make it safe first"
+            b.board.keyIn -> "Take the arm key out of ${b.label} first"
+            toolchainReady != true -> "Install the compiler first"
+            else -> null
+        }
+    }
+
+    /** Settings used to build box [no]'s firmware (the ones it was last flashed with here). */
+    fun radioConfig(no: Int): BuildConfig {
+        val b = fire.box(no)
+        return BuildConfig(netKeyHex = netKeyHex, wifiChannel = wifiChannel, boxNo = no,
+            passkey = boxPasskeys[no] ?: 482913, channels = b?.board?.channels?.takeIf { it == 8 || it == 16 } ?: boxChannels[no] ?: 8)
+    }
+
+    /**
+     * Builds box [no]'s firmware and sends it over ESP-NOW through the PyroLink. The box
+     * checks the whole image before it switches, then restarts and must link back (or it
+     * returns to its old firmware by itself). The caller has shown the confirmation dialog.
+     */
+    fun updateOverRadio(no: Int, cfg: BuildConfig = radioConfig(no)) {
+        radioBlocker(no)?.let { fire.say(it); return }
+        cfg.problems(DevKind.BOX).firstOrNull()?.let { fire.say(it); return }
+        val board = Board.of(fire.box(no)?.hw) ?: return
+        boxPasskeys = boxPasskeys + (no to cfg.passkey)
+        boxChannels = boxChannels + (no to cfg.channels)
+        val what = "Box $no"
+        begin("Updating $what over the radio")
+        scope.launch {
+            val ota = RadioOta { line -> fire.writeLink(line) }
+            fire.otaListener = ota::onReply
+            var ok = false
+            try {
+                val image = withContext(Dispatchers.IO) { buildImage(board, cfg) } ?: throw RadioOta.Failed("compile failed (the lines above show why)")
+                out("Sending ${image.size / 1024} KB to $what through the PyroLink… (keep it SAFE, key out)")
+                var lastLog = 0L
+                withContext(Dispatchers.IO) {
+                    ota.send(no, image) { got, total ->
+                        prog(0.55f + 0.37f * frac(got, total), "Step 2/3 · Sending over the radio", "%d / %d KB".format(got / 1024, total / 1024))
+                        if (got - lastLog >= 128 * 1024 || got == total) { lastLog = got; out("  ${got / 1024} / ${total / 1024} KB") }
+                        if (fire.box(no)?.let { it.board.keyIn || it.board.state != "SAFE" } == true) throw RadioOta.Failed("$what was armed or its key went in")
+                    }
+                }
+                out("✓ $what checked the firmware and is restarting")
+                prog(0.93f, "Step 3/3 · Waiting for $what to link back", "up to 90 s")
+                val back = withTimeoutOrNull(90_000) {
+                    while (fire.box(no)?.let { it.online && it.release == Bundle.box } != true) delay(500)
+                    true
+                } ?: false
+                ok = back
+                lastResult = if (back) "✓ $what updated to ${Bundle.box} over the radio"
+                             else "⚠ $what took the firmware but hasn't linked back yet. If it doesn't within 2 minutes it goes back to its old firmware by itself."
+            } catch (e: RadioOta.Failed) {
+                out("✗ ${e.message}")
+                lastResult = "✗ $what radio update failed: ${e.message}. It keeps its old firmware."
+            } catch (e: Throwable) {
+                out("✗ ${e.javaClass.simpleName}: ${e.message ?: ""}")
+                lastResult = "✗ $what radio update failed. It keeps its old firmware."
+            } finally {
+                fire.otaListener = null
+            }
+            busy = null
+            if (ok) prog(1f, "Done", "")
+            fire.say(lastResult!!)
+            saveLog()
+        }
+    }
+
+    /** Compiles box firmware for [board] with [cfg] and returns the app image (.bin). */
+    private fun buildImage(board: Board, cfg: BuildConfig): ByteArray? {
+        val tmp = Toolchain.tempDir()
+        try {
+            val sketch = Bundle.extract(DevKind.BOX, tmp)
+            File(sketch, "PyroConfig.h").writeText(cfg.header(DevKind.BOX))
+            val outDir = File(tmp, "build").apply { mkdirs() }
+            out("Compiling ${sketch.name} ${Bundle.box} for ${board.label} as Box ${cfg.boxNo}, ${cfg.channels} channels…")
+            if (!tools.compile(sketch, board.fqbn(DevKind.BOX), outDir, ::out) { f, ph, d -> prog(f?.let { 0.02f + it * 0.53f }, "Step 1/3 · $ph", d) }) return null
+            val bin = File(outDir, "${sketch.name}.ino.bin")
+            if (!bin.isFile) { out("✗ The compiler made no ${bin.name}"); return null }
+            return bin.readBytes()
         } finally { tmp.deleteRecursively() }
     }
 

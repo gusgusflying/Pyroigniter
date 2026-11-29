@@ -101,6 +101,7 @@ data class BoxState(
     val batPct: Int = -1,            // firing battery charge % (from the box's info line)
     val batType: String? = null,     // "sla" | "lifepo4" | "lipo3s"
     val batSense: Boolean? = null,   // the box has the battery sense divider (reads with the key out)
+    val ota: Boolean? = null,        // the box can take firmware over the radio (4.7+ with a two-slot flash layout)
 ) {
     /** Battery volts: the box's own reading (4.3+), else the key-side voltage while the key is in. */
     val batteryV: Float? get() = board.packV.takeIf { it >= 0 } ?: board.batteryV.takeIf { board.keyIn && it > 0 }
@@ -432,7 +433,17 @@ class FireState(val voice: Announcer = Announcer()) {
         log("⚠ $msg")
     }
 
+    /** Firmware relay replies ({"t":"ota"}) go straight here, off the UI thread (FirmwareUpdater). */
+    @Volatile var otaListener: ((JSONObject) -> Unit)? = null
+
+    /** One raw line to the PyroLink (firmware relay). False if there's no real link. */
+    fun writeLink(line: String): Boolean = if (simulated) false else transport?.write(line) ?: false
+
     private fun onLineFromThread(line: String) {
+        if (line.startsWith("{\"t\":\"ota\"")) {
+            runCatching { JSONObject(line) }.getOrNull()?.let { j -> otaListener?.invoke(j) }
+            return
+        }
         // Acks are completed straight away (a suspended sender may be waiting on them).
         if (line.startsWith("{\"t\":\"ack\"")) {
             runCatching { JSONObject(line) }.getOrNull()?.let { j ->
@@ -563,7 +574,8 @@ class FireState(val voice: Announcer = Announcer()) {
                             release = j.optString("ver").ifEmpty { it.release },
                             batPct = if (j.has("bp")) j.optInt("bp", -1) else it.batPct,
                             batType = j.optString("bt").ifEmpty { it.batType },
-                            batSense = if (j.has("bs")) j.optInt("bs") == 1 else it.batSense)
+                            batSense = if (j.has("bs")) j.optInt("bs") == 1 else it.batSense,
+                            ota = if (j.has("ota")) j.optInt("ota") == 1 else it.ota)
                 }
                 box(no)?.let { b ->
                     if (b.batteryLow && no !in lowBatWarned) { lowBatWarned += no; say("⚠ Box $no battery low: %.1f V (%d %%)".format(b.batteryV ?: 0f, b.batPct)) }
@@ -583,6 +595,10 @@ class FireState(val voice: Announcer = Announcer()) {
                 "fired" -> { val ch = j.optInt("ch"); updateBox(no) { it.copy(fired = it.fired + ch) }; expectFireCheck(no, ch)
                              log("🔥 $tag fired ch $ch" + if (j.optInt("q") == 1) " (fuse guard waited ${j.optLong("waitMs")} ms)" else "") }
                 "show_cleared" -> {}
+                "ota_begin" -> log("⬆ $tag: receiving new firmware")
+                "ota_done" -> log("⬆ $tag: new firmware checked, restarting")
+                "ota_stopped" -> log("⚠ $tag: firmware update stopped (${j.optString("why")}) — it keeps its old firmware")
+                "ota_confirmed" -> log("✓ $tag: new firmware ${j.optString("ver")} confirmed")
                 "show_loaded" -> pendingLoad[no]?.complete(j)
                 "countdown" -> log("$tag countdown ${j.optLong("cdMs") / 1000} s")
                 "show_started" -> log("$tag T=0")

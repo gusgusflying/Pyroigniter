@@ -35,7 +35,8 @@ enum class DevKind(val label: String) { BOX("PyroIgniter box"), LINK("PyroLink")
 /** The two boards the firmware supports, and the Arduino board IDs (FQBN) they build with. */
 enum class Board(val wire: String, val label: String, val boxFqbn: String, val linkFqbn: String) {
     HELTEC("heltec_v3", "Heltec WiFi LoRa 32 V3", "esp32:esp32:heltec_wifi_lora_32_V3", "esp32:esp32:heltec_wifi_lora_32_V3"),
-    DEVKIT("devkit", "ESP32 DevKit (no LoRa)", "esp32:esp32:esp32:PartitionScheme=huge_app", "esp32:esp32:esp32");
+    // Boxes on a DevKit use the two-slot layout (firmware 4.7+) so they can take updates over the radio.
+    DEVKIT("devkit", "ESP32 DevKit (no LoRa)", "esp32:esp32:esp32:PartitionScheme=min_spiffs", "esp32:esp32:esp32");
     fun fqbn(kind: DevKind) = if (kind == DevKind.LINK) linkFqbn else boxFqbn
     companion object { fun of(wire: String?) = entries.firstOrNull { it.wire == wire } }
 }

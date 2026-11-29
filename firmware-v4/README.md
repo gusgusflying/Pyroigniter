@@ -59,6 +59,30 @@ isn't a wrong key). The PyroLink itself has no Bluetooth and keeps power save of
 - **`SEL <mask>`** (new command, any link) tells the box which channels are picked. It's for the screen only and can never fire anything. It clears on disarm, on the phone disconnecting, or after 2 minutes without a refresh.
 - **Preview without hardware:** `scripts/oled/build.sh` (repo) renders the real display code to PNGs on a PC.
 
+## Updates over the radio (v4.7)
+
+The desktop app (2.5+) builds a box's firmware and the PyroLink (1.5+) sends it over ESP-NOW: no USB cable.
+It takes about 1–3 minutes per box. LoRa can't carry it.
+
+- **When:** only while the box is SAFE, with the arm key OUT, no channel check or test mode running.
+  The box refuses ARM, shows, test mode and everything else that could make it live while bytes come in,
+  and stops the update if the key goes in, it leaves SAFE, or no data arrives for 20 s.
+- **What it checks before switching:**
+  - the whole image's SHA-256 (sent by the desktop at the start);
+  - the image carries *this* box's identity marker (box number and board), so one box's firmware can't land on another;
+  - Espressif's own image check (chip type, layout, checksum).
+  If any check fails, it keeps running its old firmware.
+- **After switching:** the box restarts on the new firmware, which must link back to the PyroLink (or a paired phone)
+  within 2 minutes. Until then it won't arm. If it can't, or it crashes first, the box goes back to its previous
+  firmware by itself (bootloader rollback).
+- **Frames:** `PN_OTA` (BEGIN size+SHA, DATA offset+200 bytes, END, ABORT) / `PN_OTA_ACK` (status, bytes written),
+  on the same HMAC-authenticated session as everything else. The box only takes bytes in order and always reports how
+  far it got, so the PyroLink resends exactly what was lost.
+- **Info line:** `"ota":1` when the box has a second firmware slot.
+- **USB flashing always still works** and is the recovery path.
+- `scripts/ota/build.sh <firmware.bin>` runs the box's receiver and the PyroLink's relay on a computer through a fake radio
+  that drops frames (clean, 5 % and 20 % loss, wrong box, bad checksum, key in, armed, key in mid-update).
+
 ## Phone advanced mode: Bluetooth clock sync (v4.5)
 This is what the PyroLink's clock beacons do, done by the phone over Bluetooth:
 - **`PROBE <n>`** → `{"t":"pk","n":n,"c":<show clock in µs when the command arrived>,"r":1 if counting/running,"p":<µs inside the box>}`.
@@ -192,7 +216,7 @@ In `PyroNet.h`, set `PN_KEY` and `PN_WIFI_CHANNEL`. They must be identical on ev
 
 **Build:** esp32 core **3.3.x** (not 4.x).
 - **Heltec WiFi LoRa 32(V3):** needs the U8g2 and RadioLib libraries; fits as-is (36 % of flash).
-- **ESP32 Dev Module:** Tools → Partition Scheme → **"Huge APP (3MB No OTA)"**. Bluetooth + Wi-Fi together don't fit the default 1.3 MB.
+- **ESP32 Dev Module:** Tools → Partition Scheme → **"Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)"** (4.7+; it fits at 86 %). This two-slot layout is what lets the box take updates over the radio. Boxes flashed with the old "Huge APP" layout still run 4.7, but need one USB update with the new layout before radio updates work (the desktop app uses it from 2.5.0; the show stored in the box is cleared once by the change).
 
 ## Status JSON additions (v3 apps ignore them)
 `"fw":4`, `"sy"`: last sync error in ms, `"own"`: 0 none / 1 phone / 2 desktop. `show_loaded` adds `"crc"`, a CRC-32 of the sorted `ch@ms;` list, which the desktop checks against its own plan. New events: `fire_check` (above). New line type: `info` (above).

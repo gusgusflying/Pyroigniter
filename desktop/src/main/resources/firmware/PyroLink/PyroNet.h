@@ -49,7 +49,7 @@ constexpr bool    PN_LONG_RANGE   = false; // true = Espressif LR mode (more ran
 // ============================== FRAME FORMAT ================================
 constexpr uint8_t PN_MAGIC = 0xB7;
 constexpr uint8_t PN_VER   = 1;
-enum : uint8_t { PN_HELLO = 1, PN_JOIN = 2, PN_TEXT = 3, PN_BEACON = 4, PN_ACK = 5 };
+enum : uint8_t { PN_HELLO = 1, PN_JOIN = 2, PN_TEXT = 3, PN_BEACON = 4, PN_ACK = 5, PN_OTA = 6, PN_OTA_ACK = 7 };
 
 struct __attribute__((packed)) PnHdr {
   uint8_t  magic, ver, type, box;   // box = the box's number (1..99) in both directions
@@ -63,6 +63,19 @@ constexpr int PN_MAX_PAY  = 250 - (int)sizeof(PnHdr) - PN_MAC_LEN;   // 227 byte
 struct __attribute__((packed)) PnHello  { uint32_t nonce; uint8_t fw; uint8_t channels; };
 struct __attribute__((packed)) PnJoin   { uint32_t nonce; };
 struct __attribute__((packed)) PnBeacon { uint8_t running; int32_t masterMs; uint8_t hostAlive; };
+
+// ---- Firmware update over the air (box 4.7+, PyroLink 1.5+). Same authenticated session as TEXT.
+// link -> box: PN_OTA { op, ... }   box -> link: PN_OTA_ACK { op, status, next }
+// The box takes bytes strictly in order: DATA at `next` is written, anything else is ignored
+// and answered with `next` so the link resends from there.
+enum : uint8_t { PN_OTA_BEGIN = 1, PN_OTA_DATA = 2, PN_OTA_END = 3, PN_OTA_ABORT = 4 };
+enum : uint8_t {
+  PN_OTA_OK = 0, PN_OTA_NOT_SAFE = 1, PN_OTA_KEY_IN = 2, PN_OTA_NO_ROOM = 3, PN_OTA_FLASH = 4,
+  PN_OTA_BAD_HASH = 5, PN_OTA_WRONG_BOX = 6, PN_OTA_BAD_IMAGE = 7, PN_OTA_NO_SESSION = 8, PN_OTA_SHORT = 9 };
+struct __attribute__((packed)) PnOtaBegin { uint8_t op; uint32_t size; uint8_t sha[32]; };
+struct __attribute__((packed)) PnOtaData  { uint8_t op; uint8_t ackNow; uint32_t off; };   // + up to PN_OTA_CHUNK bytes
+struct __attribute__((packed)) PnOtaAck   { uint8_t op; uint8_t status; uint32_t next; };
+constexpr int PN_OTA_CHUNK = 200;          // bytes per DATA frame (fits PN_MAX_PAY with the header)
 
 static const uint8_t PN_BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 

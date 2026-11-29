@@ -1,8 +1,8 @@
 {
-  "version": "2.4.7",
-  "file": "desktop-updates/PyroIgniter-update-2.4.7.pyroupdate",
-  "size": 1224842,
-  "sha256": "ca8aa83c8ba22b1f588e1fb04ad205340e0fcf1cc486f8f911631dac6ce77103",
+  "version": "2.5.0",
+  "file": "desktop-updates/PyroIgniter-update-2.5.0.pyroupdate",
+  "size": 1271138,
+  "sha256": "b0ee75ede3c59549e4c85d0d5327c15fdf155d4260589bfb82ff1b9224e6eae0",
   "deps": "3232b08b98999a28",
-  "notes": "End dry run now always works, also with a real PyroLink plugged in (it used to do nothing after the dry run replaced the PyroLink). Carries box firmware 4.6.1: phones stay connected and stop asking to pair again while a PyroLink is running. Update your boxes from Firmware updates."
+  "notes": "Firmware updates over the radio: boxes on 4.7+ update through the PyroLink over ESP-NOW, no USB cable (Fire panel \u2192 Firmware \u2192 Update over radio). Carries box firmware 4.7.0 and PyroLink 1.5.0. First time: update the PyroLink by USB, then each box by USB once (DevKit boxes also get the two-slot flash layout); after that, radio updates."
 }

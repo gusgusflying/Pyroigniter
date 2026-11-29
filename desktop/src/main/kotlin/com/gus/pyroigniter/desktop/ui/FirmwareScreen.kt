@@ -49,6 +49,7 @@ fun FirmwarePanel(state: AppState) {
     val u = state.firmware
     val f = state.fire
     var updating by remember { mutableStateOf<UsbDevice?>(null) }
+    var radioUpdating by remember { mutableStateOf<Int?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -91,14 +92,61 @@ fun FirmwarePanel(state: AppState) {
             }
         }
         u.radioBoxesNeedingUpdate.filter { b -> u.devices.none { it.kind == DevKind.BOX && it.boxNo == b.no } }.takeIf { it.isNotEmpty() }?.let { l ->
-            Text("Over the radio: ${l.joinToString { "${it.label} (${it.release ?: "older than 4.2"})" }} — plug each one in by USB to update.",
-                 color = Amber, fontSize = 12.sp)
+            Text("Over the radio (through the PyroLink, no USB cable):", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            l.forEach { b ->
+                val why = u.radioBlocker(b.no)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${b.label} · ${com.gus.pyroigniter.desktop.firmware.Board.of(b.hw)?.label ?: "board ?"}", color = Color.White, fontSize = 13.sp)
+                        Text(why ?: "ready · key out, SAFE", color = if (why == null) Muted else Amber, fontSize = 12.sp)
+                    }
+                    Badge("${b.release ?: "old"} → ${Bundle.box}", Amber)
+                    OutlinedButton(onClick = { radioUpdating = b.no }, enabled = why == null) { Text("Update over radio…") }
+                }
+            }
         }
         if (f.anyLive) Text("Firmware checks and updates wait until nothing is armed.", color = Muted, fontSize = 12.sp)
         if (showSettings) NetworkSettings(state)
         JobPanel(u)
     }
     updating?.let { d -> UpdateDialog(state, d) { updating = null } }
+    radioUpdating?.let { no -> RadioUpdateDialog(state, no) { radioUpdating = null } }
+}
+
+/** Confirm a firmware update over the radio for one box. */
+@Composable
+private fun RadioUpdateDialog(state: AppState, no: Int, onClose: () -> Unit) {
+    val u = state.firmware
+    val start = remember { u.radioConfig(no) }
+    var passkey by remember { mutableStateOf("%06d".format(start.passkey)) }
+    var keyOut by remember { mutableStateOf(false) }
+    var noMatches by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { state.dialogsOpen++; onDispose { state.dialogsOpen = (state.dialogsOpen - 1).coerceAtLeast(0) } }
+    val cfg = start.copy(passkey = passkey.toIntOrNull() ?: -1)
+    val b = state.fire.box(no)
+    val problems = cfg.problems(DevKind.BOX) + listOfNotNull(u.radioBlocker(no))
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Update Box $no to ${Bundle.box} over the radio") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(500.dp)) {
+                Text("Now ${b?.release ?: "?"} · ${Board.of(b?.hw)?.label ?: "board ?"} · ${cfg.channels} channels", color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                OutlinedTextField(passkey, { passkey = it.filter(Char::isDigit).take(6) }, singleLine = true, label = { Text("Bluetooth passkey") }, modifier = Modifier.width(170.dp))
+                Text("The box keeps its passkey only if it's the same one here (it's built into the firmware).", color = Muted, fontSize = 12.sp)
+                if (passkey == "482913") Text("⚠ 482913 is the default passkey from the public source code.", color = Red, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(keyOut, onCheckedChange = { keyOut = it }); Text("The arm key is OUT (and stays out).") }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noMatches, onCheckedChange = { noMatches = it }); Text("No e-matches are connected to this box.") }
+                Text("The app compiles Box $no's firmware, and the PyroLink sends it over ESP-NOW (about 1–3 minutes). The box checks the whole " +
+                     "image before switching, then restarts. If it can't link back within 2 minutes it returns to its old firmware by itself. " +
+                     "Nothing on this box can be armed while it updates. Keep it in range.", color = Muted, fontSize = 12.sp)
+                problems.forEach { Text(it, color = Amber, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { u.updateOverRadio(no, cfg); onClose() }, enabled = problems.isEmpty() && keyOut && noMatches) { Text("Compile & send") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
 }
 
 /** Progress bar + phase + elapsed time, the result line, and the detailed log (whole log also in a file). */

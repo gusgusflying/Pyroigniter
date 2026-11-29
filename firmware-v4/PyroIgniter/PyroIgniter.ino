@@ -65,6 +65,8 @@
 #endif
 #include <esp_partition.h>
 #include <esp_coexist.h>
+#include <esp_ota_ops.h>
+#include <mbedtls/sha256.h>
 #include <mbedtls/base64.h>
 #include "PyroNet.h"
 
@@ -123,9 +125,19 @@ constexpr uint32_t BLE_PASSKEY = PYRO_BLE_PASSKEY;
 constexpr uint8_t  BOX_NUMBER  = 1;               // !!! 1, 2, 3 ... one per box !!!
 constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use !!!
 #endif
+// Identity marker. Every build carries it; an update sent over the air must carry OUR
+// marker (same box number and board), so one box's firmware can't land on another box.
+#define PYRO_S2(x) #x
+#define PYRO_S(x) PYRO_S2(x)
+#ifdef PYRO_BOX_NUMBER
+#define PYRO_ID_BOX PYRO_S(PYRO_BOX_NUMBER)
+#else
+#define PYRO_ID_BOX "1"
+#endif
+static const char PYRO_ID[] = "\x02PYRO-ID;box=" PYRO_ID_BOX ";hw=" PN_HW_NAME ";\x03";
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.6.1"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.7.0"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -206,7 +218,9 @@ static const char* srcName(Src s) { return s == SRC_BLE ? "phone" : s == SRC_NET
 
 static volatile bool bleConnected      = false;
 static volatile bool bleJustDisconnect = false;
-static volatile bool blePaired = false;          // link encrypted (paired / bond restored)
+static volatile bool blePaired = false;
+// Firmware update over the air (see OVER-THE-AIR UPDATE): receiving now / new firmware not yet confirmed.
+static bool otaActive = false, otaPendingVerify = false;          // link encrypted (paired / bond restored)
 static BLEServer*         server = nullptr;
 static BLECharacteristic* txChar = nullptr;
 
@@ -397,9 +411,10 @@ static void sendStatus() {
 static void sendInfo() {
   char buf[200];
   snprintf(buf, sizeof(buf),
-           "{\"t\":\"info\",\"dev\":\"box\",\"box\":%u,\"hw\":\"%s\",\"ver\":\"%s\",\"fw\":%d,\"ch\":%d,\"lora\":%d,\"pfo\":%lu,\"pfs\":%lu,\"bp\":%d,\"bt\":\"%s\",\"bs\":%d}",
+           "{\"t\":\"info\",\"dev\":\"box\",\"box\":%u,\"hw\":\"%s\",\"ver\":\"%s\",\"fw\":%d,\"ch\":%d,\"lora\":%d,\"pfo\":%lu,\"pfs\":%lu,\"bp\":%d,\"bt\":\"%s\",\"bs\":%d,\"ota\":%d}",
            BOX_NUMBER, PN_HW_NAME, FW_RELEASE, FW_VERSION, NUM_CHANNELS, (PN_HAS_LORA && pnLoraOk) ? 1 : 0,
-           (unsigned long)pfOpen, (unsigned long)pfStuck, batPct, batteryTypeName(), batSense ? 1 : 0);
+           (unsigned long)pfOpen, (unsigned long)pfStuck, batPct, batteryTypeName(), batSense ? 1 : 0,
+           esp_ota_get_next_update_partition(nullptr) ? 1 : 0);
   notify(buf, false);
 }
 
@@ -923,6 +938,10 @@ static void handleCommand(char* cmd, Src src) {
     applySyncErr((int32_t)e);
     return;
   }
+  // Nothing gets loaded, armed or tested while new firmware is coming in, or before a new
+  // firmware has proven itself (the box would go back to the old one by itself).
+  if (otaActive)        { reject("updating");              return; }
+  if (otaPendingVerify && (strcmp(cmd, "ARM") == 0 || strcmp(cmd, "TESTMODE 1") == 0)) { reject("firmware_unconfirmed"); return; }
   if (strncmp(cmd, "SHOW ", 5) == 0) { handleShowCommand(cmd + 5); return; }
 
   if (strcmp(cmd, "ARM") == 0) {
@@ -994,6 +1013,152 @@ static void handleCommand(char* cmd, Src src) {
   }
 
   reject("unknown_command");
+}
+
+// ============================== OVER-THE-AIR UPDATE =========================
+// The desktop app builds this box's firmware, the PyroLink sends it over ESP-NOW (PN_OTA).
+// Rules: only while SAFE with the arm key OUT and nothing running; nothing can be armed
+// while bytes are coming in; the whole image is checked (SHA-256 from the desktop, our own
+// identity marker, Espressif's image check) before the box switches to it. The new firmware
+// must then link back to the PyroLink (or a phone) within 2 minutes, or the box goes back
+// to the old firmware on its own (see otaServiceVerify). USB flashing always still works.
+static bool     otaEndOk = false;
+static const esp_partition_t* otaPart = nullptr;
+static esp_ota_handle_t otaH = 0;
+static uint32_t otaSize = 0, otaNext = 0, otaLastRx = 0, otaRebootAt = 0;
+static uint8_t  otaSha[32];
+static mbedtls_sha256_context otaShaCtx;
+static size_t   otaIdPos = 0;          // how much of PYRO_ID the stream has matched so far
+static bool     otaIdOk = false;
+static int      otaPctShown = -1;
+constexpr uint32_t OTA_IDLE_MS = 20000;
+constexpr uint32_t OTA_VERIFY_MS = 120000;
+
+// Our own check (the core would otherwise accept a new firmware as soon as it boots).
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void otaAck(uint8_t op, uint8_t st) {
+  if (!linked) return;
+  PnOtaAck a = { op, st, otaNext };
+  pnSend(condMac, PN_OTA_ACK, BOX_NUMBER, ++txCtr, 0, &a, sizeof(a), condNonce);
+}
+
+static void otaStop(const char* why) {
+  if (!otaActive) return;
+  esp_ota_abort(otaH);
+  mbedtls_sha256_free(&otaShaCtx);
+  otaActive = false; otaH = 0;
+  lcdNote("Update stopped: ", why);
+  sendEvent("ota_stopped", "why", why);
+}
+
+static void otaScanId(const uint8_t* d, size_t n) {
+  const size_t L = sizeof(PYRO_ID) - 1;          // PYRO_ID[0] occurs once in it, so this simple match is exact
+  for (size_t i = 0; i < n && !otaIdOk; i++) {
+    if (d[i] == (uint8_t)PYRO_ID[otaIdPos]) { if (++otaIdPos == L) otaIdOk = true; }
+    else otaIdPos = d[i] == (uint8_t)PYRO_ID[0] ? 1 : 0;
+  }
+}
+
+static void otaBegin(const PnOtaBegin& b) {
+  if (otaActive && b.size == otaSize && memcmp(b.sha, otaSha, 32) == 0 && otaNext == 0) { otaAck(PN_OTA_BEGIN, PN_OTA_OK); return; }   // a retry
+  if (otaActive) otaStop("restarted");
+  otaEndOk = false;
+  if (state != State::SAFE || chkActive || testMode) { otaAck(PN_OTA_BEGIN, PN_OTA_NOT_SAFE); return; }
+  readKey();
+  if (keyOn) { otaAck(PN_OTA_BEGIN, PN_OTA_KEY_IN); return; }
+  otaPart = esp_ota_get_next_update_partition(nullptr);
+  if (!otaPart || b.size == 0 || b.size > otaPart->size) { otaAck(PN_OTA_BEGIN, PN_OTA_NO_ROOM); return; }
+  if (esp_ota_begin(otaPart, OTA_WITH_SEQUENTIAL_WRITES, &otaH) != ESP_OK) { otaAck(PN_OTA_BEGIN, PN_OTA_FLASH); return; }
+  otaActive = true; otaSize = b.size; otaNext = 0; otaLastRx = millis();
+  memcpy(otaSha, b.sha, 32);
+  mbedtls_sha256_init(&otaShaCtx); mbedtls_sha256_starts(&otaShaCtx, 0);
+  otaIdPos = 0; otaIdOk = false; otaPctShown = -1;
+  selMask = 0;
+  lcdNote("Updating: ", "0%");
+  sendEvent("ota_begin");
+  otaAck(PN_OTA_BEGIN, PN_OTA_OK);
+}
+
+static void otaData(const uint8_t* p, uint8_t len) {
+  if (len < sizeof(PnOtaData)) return;
+  PnOtaData d; memcpy(&d, p, sizeof(d));
+  const uint8_t* bytes = p + sizeof(d);
+  const uint32_t n = len - sizeof(d);
+  if (!otaActive) { otaAck(PN_OTA_DATA, PN_OTA_NO_SESSION); return; }
+  otaLastRx = millis();
+  if (d.off != otaNext || n == 0 || otaNext + n > otaSize) {
+    if (d.off > otaNext || d.ackNow) otaAck(PN_OTA_DATA, PN_OTA_OK);   // gap: tell the link where we are
+    return;                                                           // (behind = a resend we already have)
+  }
+  if (esp_ota_write(otaH, bytes, n) != ESP_OK) { otaAck(PN_OTA_DATA, PN_OTA_FLASH); otaStop("flash error"); return; }
+  mbedtls_sha256_update(&otaShaCtx, bytes, n);
+  otaScanId(bytes, n);
+  otaNext += n;
+  if (d.ackNow || otaNext == otaSize) otaAck(PN_OTA_DATA, PN_OTA_OK);
+  const int pct = (int)((uint64_t)otaNext * 100 / otaSize);
+  if (pct / 5 != otaPctShown / 5) { otaPctShown = pct; char t[8]; snprintf(t, sizeof(t), "%d%%", pct); lcdNote("Updating: ", t); }
+}
+
+static void otaEnd() {
+  if (otaEndOk) { otaAck(PN_OTA_END, PN_OTA_OK); return; }        // a retry: already done, restarting
+  if (!otaActive) { otaAck(PN_OTA_END, PN_OTA_NO_SESSION); return; }
+  if (otaNext != otaSize) { otaAck(PN_OTA_END, PN_OTA_SHORT); return; }
+  uint8_t got[32];
+  mbedtls_sha256_finish(&otaShaCtx, got);
+  uint8_t diff = 0; for (int i = 0; i < 32; i++) diff |= got[i] ^ otaSha[i];
+  if (diff)     { otaAck(PN_OTA_END, PN_OTA_BAD_HASH);  otaStop("bad data"); return; }
+  if (!otaIdOk) { otaAck(PN_OTA_END, PN_OTA_WRONG_BOX); otaStop("not this box"); return; }
+  esp_task_wdt_reset();
+  if (esp_ota_end(otaH) != ESP_OK) {                   // Espressif's own image check (chip, layout, checksum)
+    otaActive = false; otaH = 0; mbedtls_sha256_free(&otaShaCtx);
+    otaAck(PN_OTA_END, PN_OTA_BAD_IMAGE); lcdNote("Update stopped: ", "bad image"); sendEvent("ota_stopped", "why", "bad image"); return;
+  }
+  otaActive = false; otaH = 0; mbedtls_sha256_free(&otaShaCtx);
+  if (esp_ota_set_boot_partition(otaPart) != ESP_OK) { otaAck(PN_OTA_END, PN_OTA_FLASH); lcdNote("Update stopped: ", "flash error"); return; }
+  otaEndOk = true;
+  otaAck(PN_OTA_END, PN_OTA_OK);
+  sendEvent("ota_done");
+  lcdNote("Updated: ", "restarting");
+  otaRebootAt = millis() + 800;                         // let the acknowledgement go out first
+}
+
+static void otaFrame(const uint8_t* p, uint8_t len) {
+  if (!len) return;
+  switch (p[0]) {
+    case PN_OTA_BEGIN: if (len == sizeof(PnOtaBegin)) { PnOtaBegin b; memcpy(&b, p, sizeof(b)); otaBegin(b); } break;
+    case PN_OTA_DATA:  otaData(p, len); break;
+    case PN_OTA_END:   otaEnd(); break;
+    case PN_OTA_ABORT: otaStop("cancelled"); otaAck(PN_OTA_ABORT, PN_OTA_OK); break;
+    default: break;
+  }
+}
+
+static void otaService(uint32_t now) {
+  if (otaRebootAt && (int32_t)(now - otaRebootAt) >= 0) { allOutputsOff(); delay(50); esp_restart(); }
+  if (!otaActive) return;
+  if (state != State::SAFE) { otaStop("not safe"); return; }
+  if (keyOn) { otaStop("key in"); return; }
+  if (now - otaLastRx > OTA_IDLE_MS) otaStop("no data");
+}
+
+// A firmware that came over the air keeps its place once it has proven it can talk to a
+// controller again; if it can't within OTA_VERIFY_MS (or it crashes first), the box
+// returns to the firmware it had before.
+static void otaServiceVerify(uint32_t now) {
+  if (!otaPendingVerify) return;
+  if (now > 8000 && (desktopLinked() || (bleConnected && blePaired))) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    otaPendingVerify = false;
+    lcdNote("New firmware ", "OK");
+    sendEvent("ota_confirmed", "ver", FW_RELEASE);
+    return;
+  }
+  if (now > OTA_VERIFY_MS) {
+    lcdNote("No link: ", "old firmware back");
+    delay(500);
+    esp_ota_mark_app_invalid_rollback_and_reboot();
+  }
 }
 
 // ============================== RADIO =======================================
@@ -1087,6 +1252,9 @@ static void processRadio() {
         break;
       case PN_ACK:
         onAck(h.seq);
+        break;
+      case PN_OTA:
+        otaFrame(p, h.len);
         break;
       default: break;
     }
@@ -1611,6 +1779,13 @@ void setup() {
   setupBLE();
   setupWatchdog();
   setState(State::SAFE);
+  {
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+      otaPendingVerify = true;
+      lcdNote("New firmware: ", "linking...");
+    }
+  }
   Serial.println("{\"t\":\"evt\",\"evt\":\"boot\"}");
 }
 
@@ -1667,6 +1842,8 @@ void loop() {
   processLora();
   pollUsb();
   servicePairing(now);
+  otaService(now);
+  otaServiceVerify(now);
   Cmd cmd;
   while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) { cmdAtUs = cmd.atUs ? cmd.atUs : esp_timer_get_time(); handleCommand(cmd.text, cmd.src); }
 

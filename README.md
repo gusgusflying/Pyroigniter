@@ -53,7 +53,7 @@ A `PyroConfig.h` next to the sketch overrides these without editing the source; 
 
 ## Building
 
-- **Firmware:** Arduino IDE or arduino-cli, esp32 core 3.3.x (not 4.0), U8g2, RadioLib 8. DevKit builds need `PartitionScheme=huge_app`.
+- **Firmware:** Arduino IDE or arduino-cli, esp32 core 3.3.x (not 4.0), U8g2, RadioLib 8. DevKit box builds use `PartitionScheme=min_spiffs` (two slots, for updates over the radio); the DevKit PyroLink uses the default.
 - **Desktop:** `cd desktop && ./gradlew packageDeb` (JDK 17+). `./gradlew updatePackage` makes a `.pyroupdate`.
 - **Android:** `cd android && ./gradlew assembleGithubRelease -PupdateRepo=gusgusflying/pyroigniter` (sideload APK) or `./gradlew bundlePlayRelease` (Google Play App Bundle: no self-updater, no internet permission). Both need your own `keystore/` (not in this repo); without it the build is signed with the debug key and won't install over the published APK.
 - **Google Play:** store listing, Play Console answers and graphics are in `docs/play-store/`, and the privacy policy is `docs/privacy-policy.md`.

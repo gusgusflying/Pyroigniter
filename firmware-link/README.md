@@ -61,12 +61,16 @@ ESP-NOW reaches roughly 100–200 m line-of-sight with the boards' built-in ante
 | `CLK <ms>` / `CLK STOP` | master clock target (board ms, negative in the countdown) / stop |
 | `ABORT` | SHOW ABORT + DISARM to every box |
 | `LORA OFF` / `LORA AUTO` / `LORA ON` | LoRa backup mode |
+| `OTA <box> BEGIN <size> <sha256 hex>` | start a firmware update over the radio (1.5+, box 4.7+) |
+| `OTA <box> DATA <offset> <base64>` | up to 800 bytes; relayed as 200-byte ESP-NOW frames, resent until the box has them |
+| `OTA <box> END` / `OTA <box> ABORT` | box checks the image and restarts / cancel |
 
 | PyroLink → PC | |
 |---|---|
 | `@<box> {json}` | anything a box sent (v3 status/events) |
 | `{"t":"link","fw":1,"wch":6,"run":0,"ms":0,"host":1,"lora":"auto","lok":1,"boxes":[{"b":1,"via":"espnow","rssi":-48,"nr":-48,"lr":-92,"ls":7,"age":40,"fw":4,"ch":8,"q":0}]}` | every 250 ms |
 | `{"t":"evt","evt":"box_join\|box_lost\|box_conflict\|abort_button\|link_boot\|lora_mode","b":n}` | |
+| `{"t":"ota","b":n,"op":"begin\|data\|end\|abort","st":0,"next":bytes}` | answer to each OTA line: `st` 0 ok, 1–9 the box's codes (`PN_OTA_*` in PyroNet.h), 20 box not on ESP-NOW, 21 no answer, 22 another update running, 23 bad request; `next` = bytes the box has written |
 | `{"t":"evt","evt":"path","b":n,"via":"lora\|espnow","why":"weak\|lost\|unreachable\|recovered\|mode"}` | a box changed radio |
 
 ## Radio security
