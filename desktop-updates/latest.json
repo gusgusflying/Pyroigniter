@@ -1,8 +1,8 @@
 {
-  "version": "2.4.3",
-  "file": "desktop-updates/PyroIgniter-update-2.4.3.pyroupdate",
-  "size": 1170188,
-  "sha256": "ffdb47d41cba023145b40f39144f2f69aab974af468636fa6c2d7e674a541e83",
+  "version": "2.4.4",
+  "file": "desktop-updates/PyroIgniter-update-2.4.4.pyroupdate",
+  "size": 1213789,
+  "sha256": "f7f23e6ff89045bfb92bdeb29b4792b8120dec42b0f54ccc9840edbd8d098800",
   "deps": "3232b08b98999a28",
-  "notes": "Single channels fire from a new firing overlay: arm switch, pick a channel, type FIRE + Enter, 0.7 s fire buzzer, then fire. Voice and warning sounds like the phone app. No-match test and dry run moved to Settings → Testing / dry run."
+  "notes": "Send to phone without a PyroLink: the show goes into a box over USB and the phone app (3.10) imports it over Bluetooth. Carries box firmware 4.4.0 (needed for this). Also in 2.4.3: type-FIRE firing overlay, phone-style voice and warning sounds, testing toggles in Settings."
 }

@@ -1,5 +1,7 @@
-# PyroIgniter box firmware v4.3: Bluetooth + 2.4 GHz (+ LoRa backup)
+# PyroIgniter box firmware v4.4: Bluetooth + 2.4 GHz (+ LoRa backup)
 
+> **v4.4 adds:** a **show mailbox**. The desktop app can leave one show in the box over USB, and the phone app picks it up over Bluetooth, so the phone + one box setup can use desktop-planned shows with no PyroLink and no network.
+>
 > **v4.3 adds:** a firing-battery readout on the OLED and in both apps (volts and charge %, LOW BAT warning), and it reads with the arm key out if you fit the two-resistor sense divider below.
 
 > **v4.2 adds:** a post-fire continuity check on every real pulse, an `info` line (box number, board, release, LoRa support) for the desktop app and its firmware updater, and `PyroConfig.h` support so the desktop app can build and flash boxes itself.
@@ -12,6 +14,31 @@ The v3 box with a second radio link. The hardware and wiring are **unchanged fro
 | 2.4 GHz ESP-NOW | **Desktop app** | Through a **PyroLink** USB radio (`firmware-link/`) |
 
 Both links carry the **same v3 text protocol**, so the phone and desktop see the same box.
+
+## Show mailbox: desktop → box → phone (v4.4)
+For the phone + box setup with no PyroLink. The desktop app writes a show into the box over USB, and the phone downloads it over Bluetooth the next time it connects. No internet, Wi-Fi network or PyroLink is involved.
+
+1. Desktop: open the show → **Send to phone** → plug the box in by USB → **Send**.
+2. Phone: connect to that box. The app says "New show from the desktop" → **Import**. The box clears its copy afterwards.
+
+- **What the box stores:** one show (gzip'd JSON, up to 60 KB) in the flash data partition that every partition scheme has. It survives power-off and firmware updates. Sending again replaces it.
+- **Safety:**
+  - It's plain data. The box only takes a show over USB while it's **SAFE**, and the phone can only read or clear it while the box is SAFE.
+  - The USB port accepts **only** the STASH commands below. Nothing on USB can arm or fire.
+  - Before keeping a show, the box re-reads it from flash and checks its CRC-32. The phone checks the CRC again and asks before replacing a show with the same name.
+- **USB protocol** (115200 baud, one line each way):
+  - `STASH INFO`
+  - `STASH BEGIN <len> <crc32> <name>`
+  - `STASH DATA <offset> <base64>`: up to 192 bytes per line, each one acknowledged.
+  - `STASH END`
+  - `STASH CLEAR`
+
+  Answers are `{"t":"stash",...}`.
+- **Bluetooth protocol (phone):**
+  - `STASH INFO` → event `stash {has,len,crc,name}`. The box also sends this when a new show arrives while the phone is connected.
+  - `STASH GET <offset>` → event `stash_data {off,d}`, with 96 bytes per chunk, base64.
+  - `STASH CLEAR`.
+- **Tested:** the mailbox code, cut straight out of this sketch, runs on a PC in `scripts/stash/` (repo). The desktop and phone code are tested against it.
 
 ## Key-on channel check
 - **Nothing measured with the key out.** No mux switching and no sense readings happen while the arm key is out.

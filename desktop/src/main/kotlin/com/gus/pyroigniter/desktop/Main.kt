@@ -42,6 +42,7 @@ fun main() = application {
             Menu("File") {
                 Item("New show", shortcut = KeyShortcut(Key.N, ctrl = true)) { state.open(state.newShow().id) }
                 Item("Import show…", shortcut = KeyShortcut(Key.O, ctrl = true)) { importShows(state) }
+                Item("Send show to phone (through a USB box)…", enabled = open) { state.phone.dialogOpen = true }
                 Item("Export show for the phone…", enabled = open) { state.openShow?.let { exportShow(state, it) } }
                 Separator()
                 Item("Printable cue sheet…", enabled = open, shortcut = KeyShortcut(Key.P, ctrl = true)) { printCueSheet(state) }

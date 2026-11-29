@@ -43,6 +43,8 @@ fun main(args: Array<String>) { runBlocking {
     shot("overlay-firing")
     delay(1500)
     shot("after-fire")
+    withContext(FireState.Ui) { f.panelOpen = false; val n = state.newShow("Backyard 4th"); state.open(n.id); state.phone.dialogOpen = true }
+    shot("send-to-phone")
     withContext(FireState.Ui) { f.shutdown() }
     }
     kotlin.system.exitProcess(0)

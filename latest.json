@@ -1,7 +1,7 @@
 {
-  "version": "3.9",
-  "versionCode": 14,
-  "apk": "apk/PyroIgniter-v3.9.apk",
-  "size": 7008296,
-  "notes": "PyroIgniter phone app 3.9\n\n- Battery readout on every box card: volts and charge %, green / amber / red, with a \"battery low\" warning below 20 %.\n- Needs box firmware 4.3 for the charge % and for reading the battery with the arm key out (plus a small sense divider on the box). Older boxes still show volts while the key is in.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.10",
+  "versionCode": 15,
+  "apk": "apk/PyroIgniter-v3.10.apk",
+  "size": 7024676,
+  "notes": "PyroIgniter phone app 3.10\n\n- Shows from the desktop app with no PyroLink: on the desktop, Send to phone puts the show into a box over USB. When the phone connects to that box, tap Import. No internet or network needed.\n- Needs box firmware 4.4 (update it from the desktop app: Settings → Firmware updates).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

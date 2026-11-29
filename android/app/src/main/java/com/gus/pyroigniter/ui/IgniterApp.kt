@@ -76,6 +76,7 @@ fun IgniterApp(vm: IgniterViewModel, updater: com.gus.pyroigniter.update.AppUpda
                 }
             }
             UpdatePrompt(ui, updater)
+            StashPrompt(ui, vm)
             HorizontalDivider(color = Color(0xFF22282E))
             NavigationBar(containerColor = Color(0xFF14181C), tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->

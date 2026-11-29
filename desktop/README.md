@@ -1,5 +1,7 @@
 # PyroIgniter desktop v2.4: plan, fire, and play shows to music
 
+> **v2.4.4:** **Send to phone** without a PyroLink. The show goes into a box over USB, and the phone app imports it over Bluetooth the next time it connects to that box (box firmware 4.4).
+>
 > **v2.4.3:** single channels now fire from a **firing overlay**: arm switch → pick a channel → type **FIRE** + Enter → 0.7 s fire buzzer → fire. The phone app's **voice and warning sounds** are on the desktop too. No-match test and dry run moved to **Settings → Testing / dry run**.
 >
 > **v2.4 adds:** the panel is split into **Connect · Fire · Settings** tabs. The app opens on **Fire** when it finds a PyroLink on USB (it connects by itself), otherwise on **Connect**. There are progress bars and full logs for the compiler install and firmware flashing, and **app updates without reinstalling** (small `.pyroupdate` files). It also fixes "Install compiler" doing nothing in the installed app (a missing Java module).
@@ -173,7 +175,14 @@ In a **dry run**, Settings → Testing / dry run has an "out of ESP-NOW range" b
 - **Closing the window** aborts and disarms first. Editing the show doesn't touch a running show. Re-upload before the next run, because the Player knows the boxes no longer hold the edited plan.
 
 ## Moving shows between desktop and phone
-Unchanged: **File → Export show for the phone…** / **File → Import show…**, the same JSON both ways. Your library lives in `~/PyroIgniter/` (`PYRO_HOME` to move it).
+**Send to phone (through a USB box)**, for the phone + box setup with no PyroLink:
+1. Open the show → **Send to phone** (top bar, or File → Send show to phone…).
+2. Plug any PyroIgniter box with firmware 4.4+ into the computer by USB → **Send**. It takes about a second.
+3. Connect the phone app to that box (any time later, anywhere). The app offers **Import**, and the box empties its mailbox afterwards.
+
+No internet, Wi-Fi network or PyroLink is used, and the box's USB port can't arm or fire anything. Older boxes get an **Update firmware** button in the dialog.
+
+**Or by file:** Unchanged: **File → Export show for the phone…** / **File → Import show…**, the same JSON both ways. Your library lives in `~/PyroIgniter/` (`PYRO_HOME` to move it).
 
 ## Planner rules (same as the phone)
 - **Fire time** per channel = earliest *(effect time − built-in fuse)*.

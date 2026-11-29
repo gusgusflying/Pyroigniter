@@ -56,6 +56,7 @@ class AppState(val storage: Storage = Storage()) {
     // --- firing (PyroLink USB radio) and the Player
     val fire = FireState()
     val firmware = com.gus.pyroigniter.desktop.firmware.FirmwareUpdater(fire)
+    val phone = PhoneSender(firmware, fire)
     val appUpdates = com.gus.pyroigniter.desktop.update.AppUpdates()
     var settingsSection by mutableStateOf(SettingsSection.FIRMWARE)
     private var announcedOnline: String? = null
@@ -277,6 +278,12 @@ class AppState(val storage: Storage = Storage()) {
         if (missing.isNotEmpty()) { vault = vault + missing; vaultDirty = true }
         flush()
         return n
+    }
+
+    /** Leaves the open show in a USB box for the phone to pick up over Bluetooth. */
+    fun sendShowToPhone(d: com.gus.pyroigniter.desktop.firmware.UsbDevice) {
+        val s = openShow ?: return
+        phone.send(d, s, storage.exportText(s))
     }
 
     fun exportShow(id: String, file: File) {

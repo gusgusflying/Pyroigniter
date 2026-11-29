@@ -11,7 +11,7 @@ class FirmwareTest {
         assertTrue(Release.older("4.1.9", "4.2.0"))
         assertTrue(!Release.older("4.2.0", "4.2.0"))
         assertTrue(!Release.older("4.10.0", "4.2.0"))
-        assertEquals("4.3.0", Bundle.box); assertEquals("1.3.0", Bundle.link)
+        assertEquals("4.4.0", Bundle.box); assertEquals("1.3.0", Bundle.link)
     }
 
     @Test fun configHeaderAndChecks() {

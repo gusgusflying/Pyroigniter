@@ -50,7 +50,12 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <BLESecurity.h>
+#include <esp_partition.h>
+#include <mbedtls/base64.h>
 #include "PyroNet.h"
+
+// Show-mailbox header (defined up here so the Arduino-generated prototypes can see it)
+struct StashHdr { uint32_t magic, len, crc; char name[52]; };
 
 // ============================== HARDWARE ====================================
 #ifdef PYRO_NUM_CHANNELS
@@ -105,7 +110,7 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 #endif
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.3.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.4.0"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -693,6 +698,158 @@ static void handleShowCommand(const char* args) {
   reject("unknown_show_command");
 }
 
+// ============================== SHOW MAILBOX (desktop -> phone) ==============
+// The desktop app can leave ONE show for the phone in this box: it writes it over USB
+// (the box only takes it while SAFE), and the phone downloads it over Bluetooth the
+// next time it connects, then clears it. It's plain data: nothing here can arm or fire.
+// Storage: the flash "spiffs" data partition every partition scheme has (the box uses
+// no filesystem). Sector 0 = header, from 4096 = the bytes (gzip'd show JSON).
+constexpr uint32_t STASH_MAGIC = 0x31485350;   // "PSH1"
+constexpr size_t   STASH_MAX   = 60 * 1024;
+constexpr size_t   STASH_DATA  = 4096;
+static const esp_partition_t* stashPart = nullptr;
+static bool     stashWriting = false;
+static uint32_t stashLen = 0, stashCrc = 0, stashGot = 0, stashRunCrc = 0;
+static char     stashName[52] = {0};
+
+static const esp_partition_t* stashPartition() {
+  if (!stashPart) stashPart = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
+  return (stashPart && stashPart->size >= STASH_DATA + STASH_MAX) ? stashPart : nullptr;
+}
+
+static bool stashHeader(StashHdr& h) {
+  const esp_partition_t* p = stashPartition();
+  if (!p || esp_partition_read(p, 0, &h, sizeof(h)) != ESP_OK) return false;
+  h.name[sizeof(h.name) - 1] = 0;
+  return h.magic == STASH_MAGIC && h.len > 0 && h.len <= STASH_MAX;
+}
+
+static void stashErase() {
+  stashWriting = false;
+  if (const esp_partition_t* p = stashPartition()) esp_partition_erase_range(p, 0, 4096);
+}
+
+// Names only keep characters that are safe inside JSON.
+static void stashCleanName(char* out, size_t cap, const char* in) {
+  size_t k = 0;
+  for (; *in && k + 1 < cap; in++) { char c = *in; out[k++] = (c < 32 || c == '"' || c == '\\' || c > 126) ? '_' : c; }
+  out[k] = 0;
+}
+
+static void stashInfoJson(char* b, size_t cap, bool evt) {
+  StashHdr h;
+  if (stashHeader(h))
+    snprintf(b, cap, "{\"t\":\"%s\",%s\"has\":1,\"len\":%lu,\"crc\":%lu,\"name\":\"%s\"}", evt ? "evt" : "stash",
+             evt ? "\"evt\":\"stash\"," : "", (unsigned long)h.len, (unsigned long)h.crc, h.name);
+  else
+    snprintf(b, cap, "{\"t\":\"%s\",%s\"has\":0,\"ok\":%d}", evt ? "evt" : "stash", evt ? "\"evt\":\"stash\"," : "", stashPartition() ? 1 : 0);
+}
+
+// ---- USB side (desktop app). Answers are single JSON lines: {"t":"stash",...}
+static void usbStashReply(bool ok, const char* why, uint32_t off = 0) {
+  if (ok) Serial.printf("{\"t\":\"stash\",\"ok\":1,\"off\":%lu}\n", (unsigned long)off);
+  else    Serial.printf("{\"t\":\"stash\",\"ok\":0,\"err\":\"%s\"}\n", why);
+}
+
+static void handleUsbStash(char* a) {
+  if (strcmp(a, "INFO") == 0) { char b[160]; stashInfoJson(b, sizeof(b), false); Serial.println(b); return; }
+  if (state != State::SAFE) { usbStashReply(false, "not_safe"); return; }
+  const esp_partition_t* p = stashPartition();
+  if (!p) { usbStashReply(false, "no_storage"); return; }
+  if (strcmp(a, "CLEAR") == 0) { stashErase(); usbStashReply(true, nullptr); return; }
+  if (strncmp(a, "BEGIN ", 6) == 0) {
+    unsigned long len = 0, crc = 0; int used = 0;
+    if (sscanf(a + 6, "%lu %lu %n", &len, &crc, &used) < 2 || !len || len > STASH_MAX) { usbStashReply(false, "bad_size"); return; }
+    stashErase();
+    stashCleanName(stashName, sizeof(stashName), a + 6 + used);
+    stashLen = len; stashCrc = crc; stashGot = 0; stashRunCrc = 0; stashWriting = true;
+    lcdNote("Show for phone: ", "receiving");
+    usbStashReply(true, nullptr, 0);
+    return;
+  }
+  if (strncmp(a, "DATA ", 5) == 0) {
+    if (!stashWriting) { usbStashReply(false, "no_begin"); return; }
+    char* sp = nullptr;
+    unsigned long off = strtoul(a + 5, &sp, 10);
+    if (!sp || *sp != ' ' || off != stashGot) { usbStashReply(false, "bad_offset", stashGot); return; }
+    uint8_t buf[256]; size_t n = 0;
+    if (mbedtls_base64_decode(buf, sizeof(buf), &n, (const uint8_t*)sp + 1, strlen(sp + 1)) != 0 || !n || stashGot + n > stashLen) {
+      usbStashReply(false, "bad_data", stashGot); return;
+    }
+    // erase each 4 KB sector the first time it's written to
+    uint32_t a0 = STASH_DATA + stashGot, a1 = a0 + n - 1;
+    for (uint32_t sec = (a0 + 4095) / 4096 * 4096; sec <= a1; sec += 4096) esp_partition_erase_range(p, sec, 4096);
+    if (esp_partition_write(p, a0, buf, n) != ESP_OK) { usbStashReply(false, "write_failed", stashGot); return; }
+    stashRunCrc = pnCrc32(buf, n, stashRunCrc);
+    stashGot += n;
+    usbStashReply(true, nullptr, stashGot);
+    return;
+  }
+  if (strcmp(a, "END") == 0) {
+    if (!stashWriting || stashGot != stashLen) { usbStashReply(false, "incomplete", stashGot); return; }
+    stashWriting = false;
+    // read back what's actually in flash and check it
+    uint32_t crc = 0; uint8_t buf[256];
+    for (uint32_t o = 0; o < stashLen; o += sizeof(buf)) {
+      size_t n = min((size_t)(stashLen - o), sizeof(buf));
+      esp_partition_read(p, STASH_DATA + o, buf, n);
+      crc = pnCrc32(buf, n, crc);
+      esp_task_wdt_reset();
+    }
+    if (crc != stashCrc || stashRunCrc != stashCrc) { stashErase(); usbStashReply(false, "crc_mismatch"); return; }
+    StashHdr h = {}; h.magic = STASH_MAGIC; h.len = stashLen; h.crc = stashCrc;
+    strncpy(h.name, stashName, sizeof(h.name) - 1);
+    if (esp_partition_write(p, 0, &h, sizeof(h)) != ESP_OK) { usbStashReply(false, "write_failed"); return; }
+    lcdNote("Show for phone: ", "ready");
+    usbStashReply(true, nullptr, stashLen);
+    char b[160]; stashInfoJson(b, sizeof(b), true);
+    if (bleConnected && txChar) { txChar->setValue((uint8_t*)b, strlen(b)); txChar->notify(); }
+    return;
+  }
+  usbStashReply(false, "unknown");
+}
+
+// USB serial: ONLY the show mailbox is accepted here. Nothing on this port can arm or fire.
+static char     usbLine[400];
+static uint16_t usbLen = 0;
+static void pollUsb() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      usbLine[usbLen] = 0;
+      if (strncmp(usbLine, "STASH ", 6) == 0) handleUsbStash(usbLine + 6);
+      usbLen = 0;
+    } else if (usbLen < sizeof(usbLine) - 1) usbLine[usbLen++] = c;
+    else usbLen = 0;                              // overlong line: drop it
+  }
+}
+
+// ---- Bluetooth side (phone). STASH INFO / STASH GET <offset> / STASH CLEAR, SAFE only.
+static void bleSend(const char* json) {
+  if (bleConnected && txChar) { txChar->setValue((uint8_t*)json, strlen(json)); txChar->notify(); }
+}
+
+static void handleBleStash(const char* a) {
+  if (state != State::SAFE) { reject("not_safe_state"); return; }
+  if (strcmp(a, "INFO") == 0) { char b[160]; stashInfoJson(b, sizeof(b), true); bleSend(b); return; }
+  if (strcmp(a, "CLEAR") == 0) { stashErase(); lcdNote("Show for phone: ", "taken"); bleSend("{\"t\":\"evt\",\"evt\":\"stash\",\"has\":0,\"ok\":1}"); return; }
+  if (strncmp(a, "GET ", 4) == 0) {
+    StashHdr h;
+    unsigned long off = strtoul(a + 4, nullptr, 10);
+    if (!stashHeader(h) || off >= h.len) { bleSend("{\"t\":\"evt\",\"evt\":\"stash_data\",\"err\":1}"); return; }
+    uint8_t raw[96]; size_t n = min((size_t)(h.len - off), sizeof(raw));
+    esp_partition_read(stashPartition(), STASH_DATA + off, raw, n);
+    char b64[132]; size_t bl = 0;
+    mbedtls_base64_encode((uint8_t*)b64, sizeof(b64), &bl, raw, n); b64[bl] = 0;
+    char b[230];
+    snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"stash_data\",\"off\":%lu,\"d\":\"%s\"}", off, b64);
+    bleSend(b);
+    return;
+  }
+  reject("unknown_command");
+}
+
 static void handleCommand(char* cmd, Src src) {
   size_t n = strlen(cmd);
   while (n && (cmd[n - 1] == '\r' || cmd[n - 1] == '\n' || cmd[n - 1] == ' ')) cmd[--n] = 0;
@@ -714,6 +871,7 @@ static void handleCommand(char* cmd, Src src) {
   }
   lastHeartbeat = millis();
   if (strcmp(cmd, "PING") == 0)   return;
+  if (strncmp(cmd, "STASH ", 6) == 0) { if (src == SRC_BLE) handleBleStash(cmd + 6); return; }
   if (strncmp(cmd, "SHOW ", 5) == 0) { handleShowCommand(cmd + 5); return; }
 
   if (strcmp(cmd, "ARM") == 0) {
@@ -1211,6 +1369,7 @@ void setup() {
   pinMode(PIN_BUZZER, OUTPUT); buzzerSet(LOW);
   pinMode(PIN_LED, OUTPUT);    digitalWrite(PIN_LED, LOW);
 
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
 #if HAS_OLED
   pinMode(PIN_BUTTON, INPUT_PULLUP);
@@ -1282,6 +1441,7 @@ void loop() {
 
   processRadio();
   processLora();
+  pollUsb();
   Cmd cmd;
   while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) handleCommand(cmd.text, cmd.src);
 

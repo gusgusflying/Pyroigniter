@@ -91,6 +91,12 @@ data class BoxState(
 
 data class BoxCh(val box: Int, val ch: Int)
 
+/** A show the desktop app left in a box (box firmware 4.4+), waiting to be imported. */
+data class StashOffer(val address: String, val boxLabel: String, val name: String, val len: Int, val crc: Long)
+
+/** A downloaded show whose name matches one already on the phone: replace it, or keep both? */
+data class StashConflict(val offer: StashOffer, val show: Show, val existingId: String)
+
 enum class RunKind { SHOW, COUNTDOWN_FIRE }
 /** A synchronised countdown running on one or more boxes. */
 data class Run(
@@ -128,6 +134,10 @@ data class UiState(
     val singleChannel: Map<String, Int> = emptyMap(),
     val sounds: Boolean = true,
     val snap: Boolean = true,
+    // show waiting in a box, sent from the desktop app
+    val stashOffer: StashOffer? = null,
+    val stashProgress: Float? = null,       // non-null while downloading
+    val stashConflict: StashConflict? = null,
 ) {
     val connectedBoxes get() = boxes.filter { it.connected }
     val anyConnected get() = boxes.any { it.connected }
@@ -165,6 +175,11 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
 
     private val lastStatusAt = mutableMapOf<String, Long>()
     private val pendingLoad = mutableMapOf<String, CompletableDeferred<JSONObject>>()
+    // show mailbox: boxes already asked this connection, offers the user put off, pending chunk reads
+    private val stashAsked = mutableSetOf<String>()
+    private val stashLater = mutableSetOf<Pair<String, Long>>()
+    private val stashChunk = mutableMapOf<String, CompletableDeferred<JSONObject>>()
+    private var stashJob: kotlinx.coroutines.Job? = null
     private val time = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     init {
@@ -227,6 +242,9 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
             log("${b.label} disconnected")
             lastStatusAt.remove(b.address)
             pendingLoad.remove(b.address)?.cancel()
+            stashAsked.remove(b.address)
+            stashChunk.remove(b.address)?.cancel()
+            if (_ui.value.stashOffer?.address == b.address && _ui.value.stashProgress == null) _ui.update { it.copy(stashOffer = null) }
             if (_ui.value.run?.addresses?.contains(b.address) == true) abortRun("${b.label} lost its connection")
         }
         _ui.update { st ->
@@ -262,6 +280,11 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         when (j.optString("t")) {
             "info" -> {             // box firmware 4.2+: board, release, battery charge
                 if (j.has("bp")) updateBox(address) { it.copy(board = it.board.copy(batPct = j.optInt("bp", -1))) }
+                // 4.4+: the box may be holding a show from the desktop app. Ask once per connection.
+                if (releaseAtLeast(j.optString("ver"), "4.4.0") && address !in stashAsked && !sim.has(address)) {
+                    stashAsked += address
+                    viewModelScope.launch { send(address, "STASH INFO") }
+                }
             }
             "status" -> {
                 val now = SystemClock.elapsedRealtime()
@@ -348,6 +371,8 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                     if (inRun(address)) abortRun(msg)
                 }
                 "boot" -> log("$tag rebooted")
+                "stash" -> onStashInfo(address, tag, j)
+                "stash_data" -> stashChunk.remove(address)?.complete(j)
                 else -> log("$tag event: $evt")
             }
         }
@@ -608,6 +633,99 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { _toasts.tryEmit("That doesn't look like a show file") }
     }
 
+    // ---------------------------------------------------------------- show from the desktop (via a box)
+    private fun onStashInfo(address: String, tag: String, j: JSONObject) {
+        val cur = _ui.value.stashOffer
+        if (j.optInt("has") != 1) {
+            if (cur?.address == address && _ui.value.stashProgress == null) _ui.update { it.copy(stashOffer = null) }
+            return
+        }
+        val o = StashOffer(address, tag, j.optString("name", "Show"), j.optInt("len"), j.optLong("crc"))
+        if ((address to o.crc) in stashLater || _ui.value.stashProgress != null) return
+        log("$tag is holding a show from the desktop: “${o.name}”")
+        voice.say("$tag has a show from the desktop.", interrupt = false)
+        _ui.update { it.copy(stashOffer = o) }
+    }
+
+    /** "Not now": ask again next time this box connects (or when a different show arrives). */
+    fun stashLater() {
+        val o = _ui.value.stashOffer ?: return
+        stashLater += o.address to o.crc
+        _ui.update { it.copy(stashOffer = null) }
+    }
+
+    /** "Discard": empty the box's mailbox without importing. */
+    fun stashDiscard() {
+        val o = _ui.value.stashOffer ?: return
+        _ui.update { it.copy(stashOffer = null) }
+        viewModelScope.launch { send(o.address, "STASH CLEAR") }
+        log("${o.boxLabel}: show from the desktop discarded")
+    }
+
+    fun stashImport() {
+        val o = _ui.value.stashOffer ?: return
+        if (stashJob?.isActive == true) return
+        if (_ui.value.anyLive) { _toasts.tryEmit("Disarm first: the box only hands over a show while it's SAFE"); return }
+        _ui.update { it.copy(stashProgress = 0f) }
+        stashJob = viewModelScope.launch {
+            val r = runCatching {
+                val out = java.io.ByteArrayOutputStream()
+                while (out.size() < o.len) {
+                    var chunk: JSONObject? = null
+                    for (attempt in 1..4) {
+                        val d = CompletableDeferred<JSONObject>()
+                        stashChunk[o.address] = d
+                        if (!send(o.address, "STASH GET ${out.size()}")) { kotlinx.coroutines.delay(300); continue }
+                        val j = kotlinx.coroutines.withTimeoutOrNull(2500) { d.await() }
+                        chunk = j?.let { com.gus.pyroigniter.show.ShowMailbox.chunk(it, out.size()) }?.let { j }
+                        if (chunk != null) break
+                    }
+                    val c = chunk ?: error("${o.boxLabel} stopped answering")
+                    out.write(com.gus.pyroigniter.show.ShowMailbox.chunk(c, out.size())!!)
+                    _ui.update { it.copy(stashProgress = out.size().toFloat() / o.len) }
+                }
+                val text = com.gus.pyroigniter.show.ShowMailbox.unpack(out.toByteArray(), o.len, o.crc)
+                repo.importText(text)
+            }
+            stashChunk.remove(o.address)
+            _ui.update { it.copy(stashProgress = null) }
+            r.onSuccess { show ->
+                val same = _ui.value.shows.firstOrNull { it.name.trim().equals(show.name.trim(), ignoreCase = true) }
+                if (same != null) _ui.update { it.copy(stashOffer = null, stashConflict = StashConflict(o, show, same.id)) }
+                else finishStash(o, show)
+            }.onFailure { e ->
+                log("⚠ ${o.boxLabel}: couldn't get the show (${e.message})")
+                _toasts.tryEmit("Couldn't get the show from ${o.boxLabel}: ${e.message}. It's still in the box; try again.")
+            }
+        }
+    }
+
+    /** Name clash: [replace] = overwrite the phone's show with that name, else keep both. Null = cancel. */
+    fun stashResolve(replace: Boolean?) {
+        val c = _ui.value.stashConflict ?: return
+        _ui.update { it.copy(stashConflict = null) }
+        when (replace) {
+            null -> { stashLater += c.offer.address to c.offer.crc; log("Import of “${c.show.name}” cancelled; it's still in ${c.offer.boxLabel}") }
+            true -> finishStash(c.offer, c.show.copy(id = c.existingId))
+            false -> finishStash(c.offer, c.show.copy(name = uniqueShowName(c.show.name)))
+        }
+    }
+
+    private fun uniqueShowName(base: String): String {
+        val names = _ui.value.shows.map { it.name }.toSet()
+        var i = 2
+        while ("$base ($i)" in names) i++
+        return "$base ($i)"
+    }
+
+    private fun finishStash(o: StashOffer, show: Show) {
+        saveShow(show); selectShow(show.id)
+        _ui.update { it.copy(stashOffer = null) }
+        viewModelScope.launch { send(o.address, "STASH CLEAR") }
+        log("✓ Imported “${show.name}” from ${o.boxLabel}")
+        _toasts.tryEmit("Imported “${show.name}” from ${o.boxLabel}")
+    }
+
     // ---------------------------------------------------------------- vault
     /** Add or edit a vault item. Every placement of it, in every show, takes the new settings. */
     fun saveVaultItem(item: com.gus.pyroigniter.show.VaultItem) {
@@ -726,4 +844,15 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() { voice.release(); sim.stop(); ble.disconnectAll() }
+}
+
+/** "4.4.0" >= "4.4.0"; blank or unparseable = no. */
+internal fun releaseAtLeast(v: String?, min: String): Boolean {
+    val a = v?.split('.', '-')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.isNotEmpty() } ?: return false
+    val b = min.split('.').mapNotNull { it.toIntOrNull() }
+    for (i in 0 until maxOf(a.size, b.size)) {
+        val d = a.getOrElse(i) { 0 }.compareTo(b.getOrElse(i) { 0 })
+        if (d != 0) return d > 0
+    }
+    return true
 }

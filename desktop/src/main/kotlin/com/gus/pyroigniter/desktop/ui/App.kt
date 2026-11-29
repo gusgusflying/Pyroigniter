@@ -25,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -71,6 +73,7 @@ fun App(state: AppState) {
                 }
                 if (state.fire.panelOpen) FireScreen(state)
                 if (state.fire.fireOverlay) FireOverlay(state)
+                if (state.phone.dialogOpen) SendToPhoneDialog(state)
             }
             state.message?.let {
                 Text(it, color = Color.Black, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(Amber).padding(horizontal = 12.dp, vertical = 5.dp))
@@ -128,6 +131,8 @@ private fun EditorHeader(state: AppState) {
         }
         IconButton(onClick = { state.undo() }, enabled = state.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (state.canUndo) Color.White else Muted) }
         IconButton(onClick = { state.redo() }, enabled = state.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (state.canRedo) Color.White else Muted) }
+        OutlinedButton(onClick = { state.phone.dialogOpen = true }, modifier = Modifier.height(32.dp),
+                       contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text("Send to phone", fontSize = 12.sp) }
         Spacer(Modifier.weight(1f))
         if (plan != null) {
             HeaderStat("Length", Planner.formatTime(plan.showLengthS))

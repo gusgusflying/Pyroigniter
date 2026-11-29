@@ -33,6 +33,8 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
     var toolchainReady by mutableStateOf<Boolean?>(null); private set     // null = not checked yet
     /** What's running right now ("Installing compiler", "Updating Box 3"…), null = idle. */
     var busy by mutableStateOf<String?>(null); private set
+    /** Set while a show is being written into a box (the port must not be probed meanwhile). */
+    @Volatile var portHeld: String? = null
     var output by mutableStateOf<List<String>>(emptyList()); private set
     var lastResult by mutableStateOf<String?>(null); private set
     /** Progress of the running job: fraction (null = can't tell), what it's doing, and a detail line. */
@@ -98,9 +100,9 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
         }
         devices = list
         // Probe new ones, one at a time. Never while anything is live (opening a port can reset a board).
-        if (busy != null || fire.anyLive || fire.run != null) return
+        if (busy != null || portHeld != null || fire.anyLive || fire.run != null) return
         for (d in list.filter { !it.checked && !it.inUse }) {
-            if (fire.anyLive || busy != null) return
+            if (fire.anyLive || busy != null || portHeld != null) return
             val found = withContext(Dispatchers.IO) { Probe.identify(d.path, d.label) }
             list = devices.map { if (it.path == found.path) found else it }
             devices = list

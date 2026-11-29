@@ -1,4 +1,4 @@
-# PyroIgniter: Android app v3.9
+# PyroIgniter: Android app v3.10
 
 A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (firmware v3). It has four tabs:
 
@@ -12,6 +12,13 @@ A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (
 While anything is counting down or running, a banner with the clock and **ABORT ALL** is pinned above every tab.
 
 You can build and plan shows with no board connected.
+
+## Shows from the desktop app (v3.10, box firmware 4.4+)
+The desktop app can leave a show in a box over USB (**Send to phone**). When the phone connects to that box, a dialog says **New show from the desktop**:
+- **Import** copies it over Bluetooth (a few seconds), checks it arrived intact and adds it to Shows. If you already have a show with that name, you choose **Replace** or **Keep both**.
+- **Not now** leaves it in the box for next time. **Discard** empties the box.
+
+It works with any single box, no PyroLink or internet needed. The box only hands it over while SAFE, and the dialog never shows while anything is armed.
 
 ## Install
 Sideload `PyroIgniter-v3.9.apk`, or open this folder in Android Studio and press Run (`./gradlew assembleDebug`). Needs Android 8.0+ with BLE. Flash **firmware v3.0** (ESP32) or **v3.0-avr** (Arduino). v2 boxes still connect and fire, but countdown fire and settable countdowns need v3.
