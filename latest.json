@@ -1,7 +1,7 @@
 {
-  "version": "3.8",
-  "versionCode": 13,
-  "apk": "apk/PyroIgniter-v3.8.apk",
+  "version": "3.9",
+  "versionCode": 14,
+  "apk": "apk/PyroIgniter-v3.9.apk",
   "size": 7008296,
-  "notes": "- New: the app checks for updates every time it's opened and offers to download and install new versions (never while a box is armed or a show is running).\n- ⋮ → App updates: your version, \"Check now\" and the update source.\n- From now on every version is signed with the same key, so updates install over the old app.\n\nOne-time step coming from 3.7: export your shows (Shows tab), uninstall the old app, install this APK, then import your shows."
+  "notes": "PyroIgniter phone app 3.9\n\n- Battery readout on every box card: volts and charge %, green / amber / red, with a \"battery low\" warning below 20 %.\n- Needs box firmware 4.3 for the charge % and for reading the battery with the arm key out (plus a small sense divider on the box). Older boxes still show volts while the key is in.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }
