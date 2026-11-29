@@ -161,17 +161,18 @@ internal fun TestModePanel(state: AppState) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("🧪 No-match test mode", color = if (f.testMode) TestPurple else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+            Switch(checked = f.testMode, onCheckedChange = { on -> if (on) dialog = true else f.endTestMode() },
+                   enabled = f.testMode || f.testModeBlocker() == null,
+                   colors = SwitchDefaults.colors(checkedTrackColor = TestPurple))
+            Text("No-match test mode", color = if (f.testMode) TestPurple else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                  modifier = Modifier.weight(1f))
-            if (f.testMode) Button(onClick = { f.endTestMode() }, colors = ButtonDefaults.buttonColors(containerColor = TestPurple, contentColor = Color.Black)) { Text("End test") }
-            else OutlinedButton(onClick = { dialog = true }, enabled = f.testModeBlocker() == null) { Text("Start no-match test…") }
         }
         if (f.testMode) {
             Text("ACTIVE: arming, single channels and shows will put real firing voltage on the outputs with NOTHING connected. " +
                  "Every box re-checks that all its channels are open before every pulse and stops everything if one isn't.",
                  color = TestPurple, fontSize = 13.sp)
         } else {
-            Text("Runs the full sequence (arm, hold-to-fire, show countdown and cues) with voltage on the outputs and no matches connected, " +
+            Text("Runs the full sequence (arm, type-FIRE single channels, show countdown and cues) with voltage on the outputs and no matches connected, " +
                  "to check wiring with a meter or LED. The continuity requirement is reversed: every channel on every box must read OPEN.",
                  color = Muted, fontSize = 12.sp)
             f.testModeBlocker()?.let { Text(it, color = Amber, fontSize = 12.sp) }
@@ -269,7 +270,10 @@ private fun FireTab(state: AppState) {
                 }
             }
             SafetyPanel(f)
-            TestModePanel(state)
+            if (f.testMode) TestModeBanner(state)
+            if (f.simulated) Panel {
+                Text("DRY RUN: simulated boxes, nothing real is connected. Turn it off in Settings → Testing / dry run.", color = Amber, fontSize = 13.sp)
+            }
             if (f.boxes.isEmpty() && f.connected) Panel {
                 Text("No boxes heard yet. Power them on (firmware v4, same network key and Wi-Fi channel as the PyroLink).", color = Muted, fontSize = 13.sp)
             }
@@ -304,8 +308,6 @@ internal fun ConnectionPanel(state: AppState) {
                 Button(onClick = { f.connect(); state.saveSettings() }, enabled = f.portPath != null) { Text("Connect") }
             else
                 OutlinedButton(onClick = { f.disconnect() }, enabled = f.run == null) { Text("Disconnect") }
-            Spacer(Modifier.width(16.dp))
-            OutlinedButton(onClick = { f.connectSimulator(2) }, enabled = f.run == null) { Text("Dry run (2 simulated boxes)") }
         }
         Text("Plug the PyroLink ESP32 into this computer. It reaches every v4 box over 2.4 GHz. " +
              "Its PRG/BOOT button is a hardware ABORT for every box.", color = Muted, fontSize = 12.sp)
@@ -441,20 +443,6 @@ private fun BoxCard(f: FireState, b: BoxState) {
             val chs = (1..16).filter { (board.contMask shr (it - 1)) and 1L == 1L }
             Text("⚠ Continuity on ch ${chs.joinToString(", ")}: something is connected. Disconnect it — the box won't test-fire.", color = Red, fontSize = 12.sp)
         }
-        if (f.simulated) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(b.no in f.simOutOfRange, onCheckedChange = { f.dryRunOutOfRange(b.no, it) })
-                Text("Dry run: out of ESP-NOW range", color = Muted, fontSize = 12.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(b.no !in f.simNoMatches, onCheckedChange = { f.dryRunMatches(b.no, it) })
-                Text("Dry run: matches connected", color = Muted, fontSize = 12.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(b.no in f.simStayClosed, onCheckedChange = { f.dryRunStayClosed(b.no, it) })
-                Text("Dry run: fired matches stay closed", color = Muted, fontSize = 12.sp)
-            }
-        }
         BatteryLine(b)
         Text("Key ${if (board.keyIn) "IN" else "OUT"} · %s · %s%s".format(
              b.release?.let { "fw $it" } ?: "fw ${board.fw}",
@@ -462,23 +450,26 @@ private fun BoxCard(f: FireState, b: BoxState) {
                  when (b.loraCap) { 1 -> " · LoRa ✓"; 0 -> " · no LoRa"; else -> "" },
              if (board.state == "ARMED" && board.armLeftMs > 0) " · auto-disarm in ${board.armLeftMs / 1000} s" else ""),
              color = if (board.keyIn) Color.White else Muted, fontSize = 13.sp)
-        // channels: hold to fire
+        // arm switch, then the channel selector (picking a channel opens the firing overlay)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                checked = b.token != null,
+                onCheckedChange = { on -> if (on) f.arm(b.no) else f.disarm(b.no) },
+                enabled = b.token != null || b.canArm(f.safetyOn, f.uploading, f.testMode),
+                colors = SwitchDefaults.colors(checkedTrackColor = Red, uncheckedTrackColor = Green.copy(alpha = 0.4f)),
+            )
+            Text(when { b.busy && b.token == null -> "Arming…"; b.token != null -> "ARMED"; else -> "Arm" },
+                 color = if (b.token != null) Red else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(when { b.token != null && f.testMode -> "TEST: pick a channel to energize (nothing connected)"
+                        b.token != null -> "Pick a channel to fire"
+                        else -> "Green = continuity" }, color = if (f.testMode) TestPurple else Muted, fontSize = 12.sp)
+        }
         val n = board.channels.takeIf { it > 0 } ?: 8
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (1..n).take(8).forEach { ch -> ChannelButton(f, b, ch) }
+            (1..n).take(8).forEach { ch -> ChannelSelect(f, b, ch) }
         }
-        if (n > 8) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { (9..n).forEach { ch -> ChannelButton(f, b, ch) } }
+        if (n > 8) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { (9..n).forEach { ch -> ChannelSelect(f, b, ch) } }
         if (b.checks.isNotEmpty()) FireResults(f, b)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (b.token == null)
-                Button(onClick = { f.arm(b.no) }, enabled = b.canArm(f.safetyOn, f.uploading, f.testMode),
-                       colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("ARM") }
-            else
-                Button(onClick = { f.disarm(b.no) }, colors = ButtonDefaults.buttonColors(containerColor = Green)) { Text("DISARM") }
-            Text(when { b.token != null && f.testMode -> "TEST: hold a channel to energize it (nothing connected)"
-                        b.token != null -> "Hold a channel to fire it"
-                        else -> "Filled = continuity" }, color = if (f.testMode) TestPurple else Muted, fontSize = 12.sp)
-        }
         if (b.token == null) {
             val failing = b.armChecks(f.safetyOn, f.testMode).filter { !it.second }
             if (failing.isNotEmpty()) Text("To arm: " + failing.joinToString(" · ") { it.first }, color = Amber, fontSize = 12.sp)
@@ -501,49 +492,96 @@ private fun FireResults(f: FireState, b: BoxState) {
     Text(parts.joinToString(" · "), color = if (bad) Red else if (b.checks.values.all { it == FireCheck.CONFIRMED }) Green else Amber, fontSize = 12.sp)
 }
 
+/** One channel in the selector: click to pick it for firing (only while the box is armed). */
 @Composable
-private fun ChannelButton(f: FireState, b: BoxState, ch: Int) {
+private fun ChannelSelect(f: FireState, b: BoxState, ch: Int) {
     val cont = b.board.cont(ch)
     val fired = ch in b.fired
     val can = b.canFire(ch, f.safetyOn, f.testMode)
     val check = b.checks[ch]
-    HoldButton(
-        label = when (check) { FireCheck.CONFIRMED -> "$ch✓"; FireCheck.CLOSED -> if (f.strictFireCheck) "$ch✗" else "$ch?"; FireCheck.UNKNOWN -> "$ch?"; else -> "$ch" },
-        enabled = can, holdMs = 700,
-        fill = when { check == FireCheck.CLOSED && f.strictFireCheck -> Red; fired -> Amber; cont && f.testMode -> Red; cont -> Green; f.testMode && can -> TestPurple; else -> CardBg2 },
-        onFire = { f.fire(b.no, ch) },
-    )
-}
-
-/** Press and HOLD to fire; letting go early cancels. Fires once per hold. */
-@Composable
-fun HoldButton(label: String, enabled: Boolean, fill: Color, holdMs: Long = 700, size: Int = 36, onFire: () -> Unit) {
-    var progress by remember { mutableStateOf(0f) }
-    val scope = rememberCoroutineScope()
+    val picked = (b.no to ch) in f.fireTargets
+    val fill = when { check == FireCheck.CLOSED && f.strictFireCheck -> Red; fired -> Amber; cont && f.testMode -> Red; cont -> Green
+                      f.testMode && can -> TestPurple; else -> CardBg2 }
     Box(
-        Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)).background(fill.copy(alpha = if (enabled) 0.9f else 0.35f))
-            .border(2.dp, if (enabled) Red else Line, RoundedCornerShape(8.dp))
-            .pointerInput(enabled) {
-                awaitEachGesture {
-                    awaitFirstDown()
-                    if (!enabled) return@awaitEachGesture
-                    var job: Job? = null
-                    job = scope.launch {
-                        val t0 = System.nanoTime()
-                        while (true) {
-                            progress = ((System.nanoTime() - t0) / 1e6f / holdMs).coerceAtMost(1f)
-                            if (progress >= 1f) { onFire(); break }
-                            delay(16)
-                        }
-                    }
-                    waitForUpOrCancellation()
-                    job.cancel(); progress = 0f
-                }
-            },
+        Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(fill.copy(alpha = if (can) 0.9f else 0.35f))
+            .border(if (picked) 3.dp else 2.dp, if (picked) Color.White else if (can) Red else Line, RoundedCornerShape(8.dp))
+            .clickable(enabled = can && !f.firing) { f.selectToFire(b.no, ch) },
         contentAlignment = Alignment.Center,
     ) {
-        if (progress > 0f) Box(Modifier.fillMaxWidth().fillMaxHeight(progress).align(Alignment.BottomCenter).background(Red))
-        Text(label, color = if (enabled || fill != CardBg2) Color.Black else Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(when (check) { FireCheck.CONFIRMED -> "$ch✓"; FireCheck.CLOSED -> if (f.strictFireCheck) "$ch✗" else "$ch?"; FireCheck.UNKNOWN -> "$ch?"; else -> "$ch" },
+             color = if (can || fill != CardBg2) Color.Black else Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+/** Fire tab strip while the no-match test is on: ending it is always one click away. */
+@Composable
+private fun TestModeBanner(state: AppState) {
+    val f = state.fire
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(TestPurple.copy(alpha = 0.18f))
+            .border(2.dp, TestPurple, RoundedCornerShape(12.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("NO-MATCH TEST ACTIVE: firing puts real voltage on the outputs with nothing connected.",
+             color = TestPurple, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Button(onClick = { f.endTestMode() }, colors = ButtonDefaults.buttonColors(containerColor = TestPurple, contentColor = Color.Black)) { Text("End test") }
+    }
+}
+
+/** Settings → Testing: the dry-run switch plus the pretend-hardware controls for each simulated box. */
+@Composable
+internal fun DryRunPanel(state: AppState) {
+    val f = state.fire
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(checked = f.simulated, onCheckedChange = { on -> if (on) f.connectSimulator(2) else f.disconnect() },
+                   enabled = !f.anyLive && f.run == null, colors = SwitchDefaults.colors(checkedTrackColor = Amber))
+            Text("Dry run (2 simulated boxes)", color = if (f.simulated) Amber else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                 modifier = Modifier.weight(1f))
+        }
+        Text("Rehearse with a pretend PyroLink and boxes: arming, firing, shows, LoRa failover and the post-fire check all behave like the real thing, " +
+             "but nothing real is touched. Turning it on disconnects a real PyroLink; turning it off ends the dry run. " +
+             "Can't be switched while anything is armed.", color = Muted, fontSize = 12.sp)
+        if (f.simulated) f.boxes.forEach { b ->
+            Text(b.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(b.no !in f.simNoMatches, onCheckedChange = { f.dryRunMatches(b.no, it) })
+                    Text("Matches connected", color = Muted, fontSize = 12.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(b.no in f.simStayClosed, onCheckedChange = { f.dryRunStayClosed(b.no, it) })
+                    Text("Fired matches stay closed", color = Muted, fontSize = 12.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(b.no in f.simOutOfRange, onCheckedChange = { f.dryRunOutOfRange(b.no, it) })
+                    Text("Out of ESP-NOW range", color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+/** Settings → Sounds & voice. */
+@Composable
+internal fun SoundsPanel(state: AppState) {
+    val f = state.fire
+    val scope = rememberCoroutineScope()
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(checked = f.soundsOn, onCheckedChange = { f.setSounds(it); state.saveSettings() })
+            Text("Voice and warning sounds", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        }
+        Text("The same warnings as the phone app: spoken arm / disarm / safety / channel announcements, a siren plus \"Channels armed\" " +
+             "every few seconds while a box sits armed, and the fire buzzer for 0.7 s after FIRE is typed (the fire command goes out when it ends). " +
+             "Turn the computer's volume up: they play on the normal sound output.", color = Muted, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { f.voice.say("Box 1 armed.") }, enabled = f.soundsOn) { Text("Test voice") }
+            OutlinedButton(onClick = { f.voice.siren() }, enabled = f.soundsOn) { Text("Test siren") }
+            OutlinedButton(onClick = { scope.launch { f.voice.buzz(FireState.FIRE_BUZZ_MS) } }, enabled = f.soundsOn) { Text("Test fire buzzer") }
+        }
+        if (f.voice.speechEngine == null)
+            Text("No speech program found, so the voice is silent (the tones still play). Install one with:  sudo apt install espeak-ng",
+                 color = Amber, fontSize = 12.sp)
+        if (!f.voice.audioOk) Text("No sound output could be opened. Check the computer's sound settings.", color = Amber, fontSize = 12.sp)
     }
 }
 

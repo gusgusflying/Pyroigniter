@@ -21,7 +21,8 @@ enum class EditorTab(val label: String) { TIMELINE("Timeline"), PLAN("Plan"), SI
 enum class RowMode(val label: String) { PACKED("Packed"), CHANNEL("By channel") }
 /** Sections of the Settings tab. */
 enum class SettingsSection(val label: String) {
-    FIRMWARE("Firmware updates"), APP("App updates"), RADIO("Radio / LoRa"), FIRING("Firing rules"), PLAYER("Player")
+    FIRMWARE("Firmware updates"), APP("App updates"), RADIO("Radio / LoRa"), FIRING("Firing rules"), SOUNDS("Sounds & voice"),
+    TESTING("Testing / dry run"), PLAYER("Player")
 }
 
 /** Everything the window shows. All edits go through here so undo, auto-channels and saving stay consistent. */
@@ -133,6 +134,7 @@ class AppState(val storage: Storage = Storage()) {
         runCatching { com.gus.pyroigniter.desktop.fire.LoraMode.valueOf(p.getProperty("loraMode", "OFF")) }.getOrNull()
             ?.let { fire.setLoraMode(it, initial = true) }
         fire.strictFireCheck = p.getProperty("strictFireCheck", "false").toBoolean()
+        fire.setSounds(p.getProperty("sounds", "true").toBoolean(), announce = false)
         p.getProperty("fw.netKey")?.takeIf { Regex("[0-9a-f]{64}").matches(it) }?.let { firmware.netKeyHex = it }
         p.getProperty("fw.wifiCh")?.toIntOrNull()?.takeIf { it in 1..13 }?.let { firmware.wifiChannel = it }
         firmware.boxPasskeys = p.stringPropertyNames().filter { it.startsWith("fw.box.") && it.endsWith(".passkey") }
@@ -147,6 +149,7 @@ class AppState(val storage: Storage = Storage()) {
         fire.portPath?.let { setProperty("linkPort", it) }
         setProperty("loraMode", fire.loraMode.name)
         setProperty("strictFireCheck", fire.strictFireCheck.toString())
+        setProperty("sounds", fire.soundsOn.toString())
         setProperty("fw.netKey", firmware.netKeyHex); setProperty("fw.wifiCh", firmware.wifiChannel.toString())
         firmware.boxPasskeys.forEach { (n, k) -> setProperty("fw.box.$n.passkey", k.toString()) }
         firmware.boxChannels.forEach { (n, c) -> setProperty("fw.box.$n.channels", c.toString()) }

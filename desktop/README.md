@@ -1,5 +1,7 @@
 # PyroIgniter desktop v2.4: plan, fire, and play shows to music
 
+> **v2.4.3:** single channels now fire from a **firing overlay**: arm switch → pick a channel → type **FIRE** + Enter → 0.7 s fire buzzer → fire. The phone app's **voice and warning sounds** are on the desktop too. No-match test and dry run moved to **Settings → Testing / dry run**.
+>
 > **v2.4 adds:** the panel is split into **Connect · Fire · Settings** tabs. The app opens on **Fire** when it finds a PyroLink on USB (it connects by itself), otherwise on **Connect**. There are progress bars and full logs for the compiler install and firmware flashing, and **app updates without reinstalling** (small `.pyroupdate` files). It also fixes "Install compiler" doing nothing in the installed app (a missing Java module).
 
 > **v2.3 adds:** post-fire continuity check (with an optional strict rule that aborts the failing box), periodic continuity logging with stacked log lines, LoRa options only for boards that have LoRa, and **firmware updates from inside the app**. Needs box firmware 4.2 and PyroLink 1.2 for all of it. The app can flash those itself.
@@ -9,15 +11,15 @@ The desktop app now **plans and fires**. It plans shows like before, fires singl
 The phone app is unchanged and still works with the same v4 boxes over Bluetooth as a lighter controller. Whichever app arms a box controls it until it's safe again.
 
 ## Install on Linux Mint / Ubuntu (one click)
-Double-click **`pyroigniter_2.4.0_amd64.deb`** → **Install Package** → enter your password. That's it:
+Double-click **`pyroigniter_2.4.3_amd64.deb`** → **Install Package** → enter your password. That's it:
 - It brings its own Java, so nothing else to install. Works on Mint 21 and 22 (and Ubuntu 22.04 / 24.04).
 - It adds **PyroIgniter** to the menu (Utilities), installed in `/opt/pyroigniter`.
 - It adds you to the `dialout` group so the app may open the PyroLink's USB port. **Log out and back in once** after the first install.
 - Uninstall from the Software Manager or `sudo apt remove pyroigniter`. Your shows stay in `~/PyroIgniter/`.
 
 **Lubuntu:** Lubuntu 24.04's built-in package installer has a known bug that fails on local .deb files ("Cannot satisfy dependencies"). Two options:
-- Use **`PyroIgniter-2.4.0-lubuntu.tar.gz`**. Extract it, double-click **Install PyroIgniter.sh** and choose *Execute in Terminal*, then log out and back in once. It installs for your user into `~/.local/share/pyroigniter`, adds a menu entry (Accessories) and a desktop icon, and asks for your password only to grant USB access. *Uninstall PyroIgniter.sh* removes it. Your shows are kept.
-- Or install the .deb from a terminal: `sudo apt install ./pyroigniter_2.4.0_amd64.deb`.
+- Use **`PyroIgniter-2.4.3-lubuntu.tar.gz`**. Extract it, double-click **Install PyroIgniter.sh** and choose *Execute in Terminal*, then log out and back in once. It installs for your user into `~/.local/share/pyroigniter`, adds a menu entry (Accessories) and a desktop icon, and asks for your password only to grant USB access. *Uninstall PyroIgniter.sh* removes it. Your shows are kept.
+- Or install the .deb from a terminal: `sudo apt install ./pyroigniter_2.4.3_amd64.deb`.
 
 **Other systems:** install Java 17+ and run `java -jar PyroIgniter-all.jar`.
 
@@ -26,7 +28,8 @@ If a DevKit board with a CH340 USB chip doesn't show up on Mint, remove the brai
 
 ## Updating the app (no reinstall)
 From 2.4 on, new versions come as a small **`PyroIgniter-update-<version>.pyroupdate`** file (about 1 MB).
-- **Install it:** save it in **Downloads**. On the next start the app shows **⬆ APP UPDATE** in the top bar. Click it, then **Install** and **Restart PyroIgniter now**. You can also use Settings → App updates → **Install update file…**.
+- **Automatic (2.4.2+):** the app checks GitHub (gusgusflying/pyroigniter) at start-up and every 6 h. When a new version is out, the top bar shows **⬆ APP UPDATE**; Settings → App updates → **Download & install**, then restart.
+- **By hand:** save it in **Downloads**. On the next start the app shows **⬆ APP UPDATE** in the top bar. Click it, then **Install** and **Restart PyroIgniter now**. You can also use Settings → App updates → **Install update file…**.
 - **What changes:** no password and no package manager. Your shows, settings, firmware compiler and saved box passkeys all stay.
 - **Where it lives:** `~/.local/share/pyroigniter-tools/app-updates`. The installed app is never modified, so **Go back to installed x.y** always works.
 - **Safeguards:**
@@ -40,8 +43,10 @@ From 2.4 on, new versions come as a small **`PyroIgniter-update-<version>.pyroup
 ## Panel tabs
 **Connect · Fire · Settings** (top-bar buttons, `Ctrl+Shift+F` for the fire panel, `Ctrl+,` for Settings):
 - **Start-up:** the panel opens on its own. If a PyroLink answers on a USB port (the last one used first), the app connects and opens **Fire**. Otherwise it opens **Connect**.
-- **Connect:** port picker, dry run, and the boards plugged in by USB with their firmware. Connecting switches to Fire.
-- **Fire:** safety switch, no-match test mode, box cards and the log. Nothing to configure here.
+- **Connect:** port picker and the boards plugged in by USB with their firmware. Connecting switches to Fire.
+- **Fire:** safety switch, box cards (arm switch + channel selector) and the log. Nothing to configure here.
+- **Settings → Testing / dry run:** the no-match test and dry-run switches, plus the dry run's pretend-hardware controls.
+- **Settings → Sounds & voice:** the phone app's voice and warning sounds (on by default).
 - **Settings:** Firmware updates · App updates · Radio / LoRa · Firing rules (post-fire check) · Player (countdown, speaker delay).
 
 ## Firing
@@ -49,9 +54,10 @@ The **firing bar** sits across the top of every screen. It shows the PyroLink li
 
 **Fire panel** (Firing menu, `Ctrl+Shift+F`, or the bar's button):
 - Pick the PyroLink's serial port (ESP32 USB chips are starred) → **Connect**. Boxes appear within a second or two.
-- **Dry run** connects a simulated PyroLink with 2 boxes, so you can rehearse the whole flow, music included, with nothing real attached.
+- **Dry run** (Settings → Testing / dry run) connects a simulated PyroLink with 2 boxes, so you can rehearse the whole flow, music included, with nothing real attached.
 - Each box card shows state, signal, battery, arm key and every channel (filled = continuity).
-- Arm a box, then **press and hold** a channel for 0.7 s to fire it. Letting go early cancels.
+- Flip a box's **arm switch**, then click a channel. The **firing overlay** opens: a big fire symbol, what will fire (click chips to add channels on any armed box), and a text box. Type **FIRE** and press **Enter**: the fire buzzer sounds for 0.7 s, then the fire commands go out. **Cancel** (or STOP during the buzzer) sends nothing; Esc aborts everything.
+- Sounds, like the phone: "Box 1 armed" + siren when a box arms, a siren and "Channels armed" every few seconds while one stays armed, "Box 1, channel 3 armed" when you pick a channel, "Safety on/off", "Box 1 disarmed". Speech uses spd-say or espeak-ng (`sudo apt install espeak-ng` if it's silent).
 
 ## Post-fire continuity check
 After every real pulse the box watches that channel for about 1.5 s:
@@ -68,7 +74,7 @@ Results show on the channel buttons (`3✓`, `3?`), under each box card, in the 
 - During a show, **that box** is aborted (`SHOW ABORT FIRECHK`, the box disarms with reason `fire_check`). The other boxes and the music carry on.
 - The run ends as "finished: Box N stopped by the post-fire check".
 
-Try it in a dry run with "fired matches stay closed" on a box card.
+Try it in a dry run with "fired matches stay closed" (Settings → Testing / dry run).
 
 ## Log
 - **Continuity is logged while you're live.** While a box is armed or running a show for this app (real firing, not test mode), its continuity is logged every 5 s and whenever it changes: "Box 1 continuity: ✓ 2,3,4 · open 7 · fired 1".
@@ -103,7 +109,7 @@ Fire panel → **Firmware**. The app carries box firmware **4.2.0** and PyroLink
 Boards older than 4.2 / 1.2 don't say what they are: pick box or PyroLink and the board type in the dialog. If an upload keeps failing at "Connecting…", hold the board's BOOT/PRG button while it connects.
 
 ## No-match test mode
-Use this to run the **whole sequence with real firing voltage on the outputs but nothing connected**: arm, hold-to-fire single channels, and full show countdowns with cues. Check the wiring with a meter or an LED on the terminals. Fire panel → **Start no-match test…**
+Use this to run the **whole sequence with real firing voltage on the outputs but nothing connected**: arm, type-FIRE single channels, and full show countdowns with cues. Check the wiring with a meter or an LED on the terminals. Settings → Testing / dry run → **No-match test mode** switch
 
 Safeties, all of which must pass:
 1. **The app checks every linked box first.** Each must be fresh, SAFE, arm key IN, its key-on check finished, and **no channel showing continuity**.
@@ -129,12 +135,12 @@ Fire panel → **LoRa backup**: **Off** · **Auto backup** · **LoRa only**. Tur
 - Every box uses ESP-NOW while it's strong.
 - If a box's ESP-NOW goes quiet for ~0.6 s, or its signal stays weak, **that box** moves to LoRa. You get a warning in the message strip and log, the top bar shows "⚠ Box N ON LoRa", and the box card turns amber.
 - It moves back after ESP-NOW has been strong for 5 s.
-- Everything keeps working on LoRa: arming, hold-to-fire single channels, show start, the timing checks, heartbeat and abort. Each command just takes ~0.1–0.2 s instead of a few ms. Show cues are unaffected because they fire from each box's own clock.
+- Everything keeps working on LoRa: arming, single channels, show start, the timing checks, heartbeat and abort. Each command just takes ~0.1–0.2 s instead of a few ms. Show cues are unaffected because they fire from each box's own clock.
 - Commands carry one sequence number across both radios, so a command that switches radio mid-delivery never runs twice.
 
 **LoRa only** puts every box on LoRa, useful for range testing. The setting is saved and can't be changed while anything is armed.
 
-In a **dry run**, each box card has an "out of ESP-NOW range" box. Tick it to rehearse a failover. The dry run has 2 Heltec boxes; boxes 3+ in tests are DevKits without LoRa.
+In a **dry run**, Settings → Testing / dry run has an "out of ESP-NOW range" box for each box. Tick it to rehearse a failover. The dry run has 2 Heltec boxes; boxes 3+ in tests are DevKits without LoRa.
 
 ## Player tab (`Ctrl+4`)
 1. **Upload** the show. Each box confirms the count, the length and a checksum of its cue list.
@@ -154,7 +160,7 @@ In a **dry run**, each box card has an "out of ESP-NOW range" box. Tick it to re
 ## Safeties (app side, on top of the boxes' own)
 - **SAFETY switch:** ON at start-up, after every run, and after any problem. Arming needs it OFF; turning it ON disarms every box this app armed.
 - **Arm checks per box:** linked, fresh status, arm key in, continuity, SAFE, and not being controlled by the phone.
-- **Hold-to-fire** for single channels: only on an armed box, only on a channel with continuity.
+- **Type FIRE + Enter** for single channels, then a 0.7 s buzzer before the command: only on an armed box, only on a channel with continuity, re-checked after the buzzer.
 - **Show start needs all of these:** every box holds *this* plan (checksum-verified), is armed by this app, has fresh status and continuity on every channel the show uses, and you confirm the area is clear.
 - **Key-on channel check** (box): no continuity is measured until the arm key is in; then every channel is checked one by one with a chirp (continuity) or a long error tone (open). Arming waits for it.
 - **No-match test mode**: see above; inverted continuity rules, re-checked before every pulse.
@@ -191,7 +197,9 @@ desktop/
     desktop/fire/ShowSync.kt      song ↔ board-time maths, cue-list checksum (same CRC-32 as the firmware)
     desktop/fire/SimLink.kt       dry-run PyroLink + boxes (real protocol, no hardware)
     desktop/ui/App.kt             firing bar on every screen, fire panel overlay, Player tab
-    desktop/ui/FireScreen.kt      firing bar, fire panel, box cards, hold-to-fire buttons, log
+    desktop/ui/FireScreen.kt      firing bar, fire panel, box cards, channel selector, log
+    desktop/ui/FireOverlay.kt     the type-FIRE firing overlay
+    desktop/Announcer.kt          voice + siren + fire buzzer (same as the phone)
     desktop/ui/PlayerScreen.kt    the Player tab (+ post-fire results per cue)
     desktop/ui/FirmwareScreen.kt  Firmware panel: USB boards, update dialog, network settings, compiler output
     desktop/firmware/Firmware.kt  releases, bundled sketches, PyroConfig.h, USB probe, arduino-cli toolchain

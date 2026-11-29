@@ -1,8 +1,8 @@
 {
-  "version": "2.4.2",
-  "file": "desktop-updates/PyroIgniter-update-2.4.2.pyroupdate",
-  "size": 1122578,
-  "sha256": "85926695887e0cb567835111ad13e0d6a4e2341e728033b1c33d8efeb228f772",
+  "version": "2.4.3",
+  "file": "desktop-updates/PyroIgniter-update-2.4.3.pyroupdate",
+  "size": 1170188,
+  "sha256": "ffdb47d41cba023145b40f39144f2f69aab974af468636fa6c2d7e674a541e83",
   "deps": "3232b08b98999a28",
-  "notes": "Battery readout, online auto-update checks, default-key warnings. Box firmware 4.3.0, PyroLink 1.3.0."
+  "notes": "Single channels fire from a new firing overlay: arm switch, pick a channel, type FIRE + Enter, 0.7 s fire buzzer, then fire. Voice and warning sounds like the phone app. No-match test and dry run moved to Settings → Testing / dry run."
 }

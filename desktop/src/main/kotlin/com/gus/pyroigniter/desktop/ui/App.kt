@@ -70,6 +70,7 @@ fun App(state: AppState) {
                     }
                 }
                 if (state.fire.panelOpen) FireScreen(state)
+                if (state.fire.fireOverlay) FireOverlay(state)
             }
             state.message?.let {
                 Text(it, color = Color.Black, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(Amber).padding(horizontal = 12.dp, vertical = 5.dp))

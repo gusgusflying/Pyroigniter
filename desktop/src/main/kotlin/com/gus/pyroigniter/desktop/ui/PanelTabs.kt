@@ -89,6 +89,7 @@ fun SettingsTab(state: AppState) {
                 val badge = when (s) {
                     SettingsSection.FIRMWARE -> state.firmware.updateCount.takeIf { it > 0 }?.let { " ⬆$it" }
                     SettingsSection.APP -> (state.appUpdates.available ?: state.appUpdates.online)?.let { " ⬆" }
+                    SettingsSection.TESTING -> if (state.fire.testMode || state.fire.simulated) " ●" else null
                     else -> null
                 } ?: ""
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (on) Accent.copy(alpha = 0.2f) else CardBg)
@@ -105,6 +106,8 @@ fun SettingsTab(state: AppState) {
                 SettingsSection.APP -> AppUpdatePanel(state)
                 SettingsSection.RADIO -> RadioPanel(state)
                 SettingsSection.FIRING -> FireCheckPanel(state)
+                SettingsSection.SOUNDS -> SoundsPanel(state)
+                SettingsSection.TESTING -> { TestModePanel(state); DryRunPanel(state) }
                 SettingsSection.PLAYER -> PlayerSettingsPanel(state)
             }
         }

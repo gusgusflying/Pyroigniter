@@ -169,6 +169,48 @@ class FireFlowTest {
         withContext(FireState.Ui) { f.shutdown() }
     }
 
+    @Test fun typedFireWaitsForTheBuzzerAndCanBeStopped() = runBlocking {
+        val f = withContext(FireState.Ui) { FireState().also { it.setSounds(false, announce = false); it.connectSimulator(2) } }
+        until(3000, "boxes") { f.connected && f.boxes.count { it.fresh() } == 2 }
+        // not armed: picking a channel doesn't open the overlay
+        withContext(FireState.Ui) { f.selectToFire(1, 2); assertTrue(!f.fireOverlay) }
+        withContext(FireState.Ui) { f.setSafety(false); f.arm(1); f.arm(2) }
+        until(3000, "armed") { f.box(1)?.token != null && f.box(2)?.token != null }
+
+        // pick two channels on box 1 and one on box 2, then FIRE
+        withContext(FireState.Ui) {
+            f.selectToFire(1, 2); assertTrue(f.fireOverlay)
+            f.toggleTarget(1, 4); f.toggleTarget(2, 1)
+            f.toggleTarget(2, 1); f.toggleTarget(2, 1)          // off and on again
+            assertEquals(listOf(1 to 2, 1 to 4, 2 to 1), f.fireTargets)
+            assertNull(f.fireTargetsBlocker())
+            f.fireConfirmed()
+            assertTrue(f.firing)
+        }
+        val t0 = System.currentTimeMillis()
+        delay(400)
+        withContext(FireState.Ui) { assertTrue(f.boxes.all { it.fired.isEmpty() }, "nothing may fire during the buzzer") }
+        until(3000, "fired") { 2 in f.box(1)!!.fired && 4 in f.box(1)!!.fired && 1 in f.box(2)!!.fired }
+        assertTrue(System.currentTimeMillis() - t0 >= FireState.FIRE_BUZZ_MS - 50)
+        withContext(FireState.Ui) { assertTrue(!f.firing && !f.fireOverlay) }
+
+        // STOP during the buzzer: nothing goes out
+        withContext(FireState.Ui) { f.selectToFire(1, 6); f.fireConfirmed() }
+        delay(200)
+        withContext(FireState.Ui) { f.cancelFire(); assertTrue(!f.firing && !f.fireOverlay) }
+        delay(1200)
+        withContext(FireState.Ui) { assertTrue(6 !in f.box(1)!!.fired) }
+
+        // ABORT during the buzzer: nothing goes out and everything disarms
+        withContext(FireState.Ui) { f.selectToFire(2, 3); f.fireConfirmed() }
+        delay(200)
+        withContext(FireState.Ui) { f.abortAll("test") }
+        delay(1200)
+        withContext(FireState.Ui) { assertTrue(3 !in f.box(2)!!.fired); assertTrue(f.safetyOn && !f.fireOverlay) }
+        until(3000, "safe") { f.boxes.all { it.board.state == "SAFE" } }
+        withContext(FireState.Ui) { f.shutdown() }
+    }
+
     private fun longShow() = Show(name = "Long", rig = RigSettings(boxes = 2, autoChannels = false), effects = listOf(
         Effect(name = "A", box = 1, channel = 1, effectTimeS = 0.5, builtInDelayS = 0.0),
         Effect(name = "B", box = 1, channel = 2, effectTimeS = 1.0, builtInDelayS = 0.0),

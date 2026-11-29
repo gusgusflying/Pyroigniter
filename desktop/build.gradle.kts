@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.gus.pyroigniter"
-val appVersion = "2.4.2"
+val appVersion = "2.4.3"
 version = appVersion
 
 // Bytecode for Java 17+, built with whatever JDK (17 or newer) runs Gradle.

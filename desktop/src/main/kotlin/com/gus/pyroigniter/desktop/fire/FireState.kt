@@ -3,6 +3,7 @@ package com.gus.pyroigniter.desktop.fire
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.gus.pyroigniter.desktop.Announcer
 import com.gus.pyroigniter.desktop.MusicTrack
 import com.gus.pyroigniter.show.Plan
 import kotlinx.coroutines.CompletableDeferred
@@ -166,7 +167,7 @@ private class SyncCtx(val music: MusicTrack?, val musicOffsetS: Double, val plan
  *    turning it ON disarms every box this app armed.
  *  - A box can only be armed when it's linked, its status is fresh, the key is in, it
  *    has continuity, it's SAFE and the phone isn't controlling it.
- *  - Single channels fire only from a press-and-hold button, only on an armed box,
+ *  - Single channels fire only after FIRE is typed in the firing overlay (then a 0.7 s buzzer), only on an armed box,
  *    only on a channel with continuity.
  *  - A show starts only when every box in it holds THIS plan (verified by count,
  *    length and checksum), is armed by us, has fresh status and continuity on every
@@ -176,10 +177,12 @@ private class SyncCtx(val music: MusicTrack?, val musicOffsetS: Double, val plan
  *  - Heartbeat: PING to the PyroLink every 500 ms; if this app hangs or closes, the
  *    PyroLink tells every box within 3 s and they disarm.
  */
-class FireState {
+class FireState(val voice: Announcer = Announcer()) {
     companion object {
         const val CONT_LOG_MS = 5000L
         const val FIRE_CHECK_TIMEOUT_MS = 6000L
+        /** Fire buzzer between the typed FIRE and the command, same as the phone's hold time. */
+        const val FIRE_BUZZ_MS = 700L
         /** Compose Desktop's UI thread (the Swing EDT). All state changes happen here. */
         val Ui = java.util.concurrent.Executor { javax.swing.SwingUtilities.invokeLater(it) }.asCoroutineDispatcher()
     }
@@ -214,6 +217,17 @@ class FireState {
     private var runPlan: Plan? = null
     /** No-match test mode: outputs are energized with nothing connected (see startTestMode). */
     var testMode by mutableStateOf(false); private set
+
+    // ---------------------------------------------------------------- single-channel firing (type FIRE)
+    /** Channels picked for the firing overlay: (box, channel). The overlay is open while this isn't empty. */
+    var fireTargets by mutableStateOf<List<Pair<Int, Int>>>(emptyList()); private set
+    val fireOverlay get() = fireTargets.isNotEmpty()
+    /** True during the 0.7 s buzzer between the typed FIRE and the commands going out. */
+    var firing by mutableStateOf(false); private set
+    private var fireJob: Job? = null
+    /** Voice + warning sounds on (saved in settings). */
+    var soundsOn by mutableStateOf(true); private set
+    fun setSounds(on: Boolean, announce: Boolean = true) { soundsOn = on; voice.enabled = on; if (on && announce) voice.say("Voice on.") }
     var panelOpen by mutableStateOf(false)
     var panelTab by mutableStateOf(PanelTab.CONNECT)
     fun openPanel(tab: PanelTab) { panelTab = tab; panelOpen = true }
@@ -273,7 +287,20 @@ class FireState {
                 if (boxes.any { it.online && !it.fresh() && it.statusAt > 0 }) boxes = boxes.toList()
             }
         }
+        // Like the phone: while any box sits ARMED (not in a countdown/show), siren + "Channels armed" every ~4.5 s.
+        scope.launch {
+            while (isActive) {
+                delay(4500)
+                if (stillArmedIdle()) {
+                    voice.siren()
+                    delay(1000)
+                    if (stillArmedIdle()) voice.say("Channels armed", interrupt = false)
+                }
+            }
+        }
     }
+
+    private fun stillArmedIdle() = run == null && !firing && boxes.any { it.online && it.token != null }
 
     fun refreshPorts() { ports = LinkPort.list(); if (portPath == null) portPath = ports.firstOrNull { it.looksLikeEsp32 }?.path }
 
@@ -336,6 +363,7 @@ class FireState {
 
     private fun markLinkDown(msg: String) {
         val wasLive = anyLive
+        cancelFire()
         link = LinkStatus.OFF
         linkRelease = null; linkHw = null
         if (run != null) endRun("✋ ABORT: $msg", aborted = true, notifyBoxes = false)
@@ -498,7 +526,8 @@ class FireState {
                 }
             }
             "evt" -> when (val evt = j.optString("evt")) {
-                "armed" -> { updateBox(no) { it.copy(token = j.optString("token").ifEmpty { null }, board = it.board.copy(state = "ARMED", owner = 2), fired = emptySet(), checks = emptyMap()) }; log("$tag ARMED") }
+                "armed" -> { updateBox(no) { it.copy(token = j.optString("token").ifEmpty { null }, board = it.board.copy(state = "ARMED", owner = 2), fired = emptySet(), checks = emptyMap()) }; log("$tag ARMED")
+                             voice.say("$tag armed.", interrupt = false); voice.siren() }
                 "fire_check" -> onFireCheck(no, j.optInt("ch"), j.optString("res"))
                 "fired" -> { val ch = j.optInt("ch"); updateBox(no) { it.copy(fired = it.fired + ch) }; expectFireCheck(no, ch)
                              log("🔥 $tag fired ch $ch" + if (j.optInt("q") == 1) " (fuse guard waited ${j.optLong("waitMs")} ms)" else "") }
@@ -529,7 +558,8 @@ class FireState {
                 "disarmed" -> {
                     val reason = j.optString("reason")
                     updateBox(no) { it.copy(token = null, board = it.board.copy(state = "SAFE", owner = 0)) }
-                    if (reason != "show_complete") log("$tag disarmed: $reason")
+                    if (reason != "show_complete") { log("$tag disarmed: $reason"); voice.say("$tag disarmed.", interrupt = false) }
+                    dropTargets(no)
                     if (reason != "show_complete" && inRun(no)) abortAll("$tag disarmed ($reason)")
                 }
                 "rejected" -> {
@@ -645,9 +675,11 @@ class FireState {
     // ---------------------------------------------------------------- safety + manual
     fun setSafety(on: Boolean) {
         if (!on && !connected) { say("Connect the PyroLink first"); return }
+        val was = safetyOn
         safetyOn = on
         log(if (on) "Safety ON" else "Safety OFF")
-        if (on) disarmAll()
+        if (on != was) voice.say(if (on) "Safety on." else "Safety off.")
+        if (on) { cancelFire(); disarmAll() }
     }
 
     fun arm(no: Int) {
@@ -671,6 +703,68 @@ class FireState {
         val b = box(no) ?: return
         if (!b.canFire(ch, safetyOn, testMode)) { say("${b.label} ch $ch not ready"); return }
         command(no, "FIRE ${b.token} $ch")
+    }
+
+    /** A channel was picked in the selector: open the firing overlay with it. */
+    fun selectToFire(no: Int, ch: Int) {
+        if (firing) return
+        val b = box(no) ?: return
+        if (!b.canFire(ch, safetyOn, testMode)) { say(if (b.token == null) "Arm ${b.label} first" else "${b.label} ch $ch not ready"); return }
+        if (no to ch in fireTargets) return
+        fireTargets = (fireTargets + (no to ch)).sortedWith(compareBy({ it.first }, { it.second }))
+        voice.say("${b.label}, channel $ch armed.")
+    }
+
+    /** Overlay chip: add or remove one more channel. */
+    fun toggleTarget(no: Int, ch: Int) {
+        if (firing) return
+        if (no to ch in fireTargets) fireTargets = fireTargets - (no to ch) else selectToFire(no, ch)
+    }
+
+    /** Cancel button (or ABORT / safety): close the overlay; during the buzzer, nothing is sent. */
+    fun cancelFire() {
+        fireJob?.cancel(); fireJob = null
+        if (firing) { voice.stopTones(); log("Fire cancelled before it was sent") }
+        firing = false
+        fireTargets = emptyList()
+    }
+
+    private fun dropTargets(no: Int) {
+        if (fireTargets.none { it.first == no }) return
+        if (firing) return                       // the send loop re-checks every channel itself
+        fireTargets = fireTargets.filter { it.first != no }
+    }
+
+    /** Why the typed FIRE can't go out, or null. */
+    fun fireTargetsBlocker(): String? {
+        if (fireTargets.isEmpty()) return "Pick a channel"
+        val bad = fireTargets.filter { (no, ch) -> box(no)?.canFire(ch, safetyOn, testMode) != true }
+        return if (bad.isEmpty()) null else "Not ready: " + bad.joinToString { (no, ch) -> "Box $no ch $ch" }
+    }
+
+    /**
+     * FIRE was typed and Enter pressed: the buzzer sounds for [buzzMs], then the fire
+     * commands go out. Every channel is checked again after the buzzer, so an ABORT, safety
+     * or disarm during it means nothing is sent.
+     */
+    fun fireConfirmed(buzzMs: Long = FIRE_BUZZ_MS) {
+        if (firing) return
+        fireTargetsBlocker()?.let { say(it); return }
+        val targets = fireTargets
+        firing = true
+        log("FIRE typed: " + targets.joinToString { (no, ch) -> "Box $no ch $ch" })
+        fireJob = scope.launch {
+            voice.buzz(buzzMs)
+            for ((no, ch) in targets) {
+                if (!firing) break
+                val b = box(no)
+                if (b == null || !b.canFire(ch, safetyOn, testMode)) { say("Box $no ch $ch not fired: no longer ready"); continue }
+                if (!send(no, "FIRE ${b.token} $ch")) say("${b.label} ch $ch: fire command not delivered")
+            }
+            firing = false
+            fireJob = null
+            fireTargets = emptyList()
+        }
     }
 
     private fun command(no: Int, cmd: String, force: Boolean = false) {
@@ -897,6 +991,7 @@ class FireState {
 
     /** Stops every box in the run (and every box at all, via the PyroLink). Always allowed. */
     fun abortAll(reason: String = "ABORT pressed") {
+        cancelFire()
         transport?.write("ABORT")                 // PyroLink: SHOW ABORT + DISARM to every box, right now
         val targets = (run?.boxes.orEmpty() + boxes.filter { it.token != null || it.board.showActive }.map { it.no }).toSet()
         targets.forEach { no -> scope.launch { send(no, "SHOW ABORT"); send(no, "DISARM") } }
@@ -945,6 +1040,7 @@ class FireState {
     fun shutdown() {
         if (anyLive) abortAll("App closing")
         transport?.close(); transport = null
+        voice.release()
     }
 
     // ---------------------------------------------------------------- helpers

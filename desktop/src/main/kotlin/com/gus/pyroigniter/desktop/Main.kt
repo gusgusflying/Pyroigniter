@@ -92,7 +92,6 @@ fun main() = application {
                 Separator()
                 if (f.link == LinkStatus.OFF) Item("Connect PyroLink (${f.portPath ?: "pick a port"})", enabled = f.portPath != null) { f.connect(); state.saveSettings() }
                 else Item("Disconnect PyroLink", enabled = f.run == null) { f.disconnect() }
-                Item("Dry run (2 simulated boxes)", enabled = f.run == null) { f.connectSimulator(2) }
                 Separator()
                 CheckboxItem("Safety ON", f.safetyOn) { f.setSafety(it) }
                 Item("ABORT ALL   Esc") { f.abortAll() }
