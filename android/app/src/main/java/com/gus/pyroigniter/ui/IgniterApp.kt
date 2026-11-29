@@ -52,13 +52,13 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun IgniterApp(vm: IgniterViewModel, updater: com.gus.pyroigniter.update.AppUpdater, onScan: () -> Unit, onShare: (String, String) -> Unit) {
+fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onScan: () -> Unit, onShare: (String, String) -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(Tab.FIRE.ordinal) }
 
     PyroTheme {
         Column(Modifier.fillMaxSize().background(Bg)) {
-            Header(ui, vm, updater, Modifier.statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp))
+            Header(ui, vm, store, Modifier.statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp))
             AnimatedVisibility(ui.dryRun) { DryRunStrip() }
             // While anything is counting down or running, ABORT ALL stays pinned on every tab.
             AnimatedVisibility(ui.anyShowActive, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -75,7 +75,7 @@ fun IgniterApp(vm: IgniterViewModel, updater: com.gus.pyroigniter.update.AppUpda
                     }
                 }
             }
-            UpdatePrompt(ui, updater)
+            store.Prompt(ui)
             StashPrompt(ui, vm)
             HorizontalDivider(color = Color(0xFF22282E))
             NavigationBar(containerColor = Color(0xFF14181C), tonalElevation = 0.dp) {
@@ -138,11 +138,9 @@ private fun DryRunDialog(ui: UiState, vm: IgniterViewModel, onClose: () -> Unit)
 }
 
 @Composable
-private fun Header(ui: UiState, vm: IgniterViewModel, updater: com.gus.pyroigniter.update.AppUpdater, modifier: Modifier) {
+private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, modifier: Modifier) {
     var menu by remember { mutableStateOf(false) }
     var dryDialog by remember { mutableStateOf(false) }
-    var updDialog by remember { mutableStateOf(false) }
-    val upd by updater.ui.collectAsStateWithLifecycle()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         LogoMark(32.dp)
         HSpace(10.dp)
@@ -184,13 +182,10 @@ private fun Header(ui: UiState, vm: IgniterViewModel, updater: com.gus.pyroignit
                     enabled = !ui.anyShowActive,
                     onClick = { menu = false; dryDialog = true },
                 )
-                DropdownMenuItem(
-                    text = { Text(if (upd.latest != null) "App updates · ${upd.latest!!.version} available" else "App updates (${upd.current})") },
-                    onClick = { menu = false; updDialog = true },
-                )
+                store.MenuItems { menu = false }
             }
         }
     }
     if (dryDialog) DryRunDialog(ui, vm) { dryDialog = false }
-    if (updDialog) UpdateSettingsDialog(ui, updater) { updDialog = false }
+    store.Dialogs(ui)
 }

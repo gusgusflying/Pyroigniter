@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private val vm: IgniterViewModel by viewModels()
-    private val updater by lazy { com.gus.pyroigniter.update.AppUpdater(applicationContext) }
+    private val store by lazy { StoreHooks(applicationContext) }
 
     private val requiredPermissions: Array<String> =
         if (Build.VERSION.SDK_INT >= 31)
@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             IgniterApp(
                 vm = vm,
-                updater = updater,
+                store = store,
                 onScan = { if (hasPermissions()) vm.scan() else permLauncher.launch(requiredPermissions) },
                 onShare = { name, json ->
                     val send = Intent(Intent.ACTION_SEND).apply {
@@ -71,12 +71,12 @@ class MainActivity : ComponentActivity() {
     // Every time the app is opened (or brought back), look for a newer version.
     override fun onStart() {
         super.onStart()
-        updater.check()
+        store.onStart()
     }
 
     override fun onResume() {
         super.onResume()
-        updater.onResume()               // back from "Install unknown apps"
+        store.onResume()
     }
 
     override fun onStop() {

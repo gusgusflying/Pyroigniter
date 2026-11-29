@@ -1,7 +1,7 @@
 {
-  "version": "3.11",
-  "versionCode": 16,
-  "apk": "apk/PyroIgniter-v3.11.apk",
-  "size": 7057444,
-  "notes": "PyroIgniter phone app 3.11\n\n- Advanced mode (⋮ menu): music-synced shows without a PyroLink. Pick the show's music on the Play tab; the show clock locks to what's playing, and the phone keeps every box's clock in step over Bluetooth (about ±10 ms), with a live timing check per box.\n- Needs box firmware 4.5 for the timing sync (update from the desktop app: Settings → Firmware updates). Older boxes still run the show on their own clock.\n- 3.10: shows from the desktop through a USB box (Send to phone).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.12",
+  "versionCode": 17,
+  "apk": "apk/PyroIgniter-v3.12.apk",
+  "size": 7057452,
+  "notes": "PyroIgniter phone app 3.12\n\n- Now targets Android 16 (needed for Google Play). No change to how the app works.\n- 3.11: advanced mode (music-synced shows with Bluetooth timing sync; needs box firmware 4.5).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

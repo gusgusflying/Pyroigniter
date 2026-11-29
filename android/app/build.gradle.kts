@@ -8,14 +8,14 @@ plugins {
 
 android {
     namespace = "com.gus.pyroigniter"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.gus.pyroigniter"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 16
-        versionName = "3.11"
+        targetSdk = 36           // Google Play: new apps and updates must target Android 16 from Aug 31 2026
+        versionCode = 17
+        versionName = "3.12"
         // GitHub repo ("owner/name") whose Releases hold the APKs. Can also be set in the app (⋮ → App updates).
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }
@@ -31,6 +31,15 @@ android {
             keyAlias = p.getProperty("keyAlias")
             keyPassword = p.getProperty("keyPassword")
         }
+    }
+
+    // Two builds from the same code:
+    //   github — sideloaded APK that updates itself from the GitHub repo (INTERNET + REQUEST_INSTALL_PACKAGES)
+    //   play   — Google Play (App Bundle). Play does the updating: no self-updater, no internet permission at all.
+    flavorDimensions += "store"
+    productFlavors {
+        create("github") { dimension = "store" }
+        create("play") { dimension = "store" }
     }
 
     buildTypes {

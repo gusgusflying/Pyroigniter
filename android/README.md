@@ -1,4 +1,4 @@
-# PyroIgniter: Android app v3.11
+# PyroIgniter: Android app v3.12
 
 A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (firmware v3). It has four tabs:
 
@@ -12,6 +12,17 @@ A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (
 While anything is counting down or running, a banner with the clock and **ABORT ALL** is pinned above every tab.
 
 You can build and plan shows with no board connected.
+
+## Two builds: GitHub and Google Play (v3.12)
+The same code makes two apps:
+- **github**: the sideloaded APK. It updates itself from this repo (needs internet + "install unknown apps").
+  Build: `./gradlew -PupdateRepo=gusgusflying/pyroigniter assembleGithubRelease` → `app/build/outputs/apk/github/release/`.
+- **play**: for Google Play, built as an App Bundle (`.aab`). There's no self-updater, because Play does the updating and its rules forbid apps updating themselves. It also has **no internet permission at all**.
+  Build: `./gradlew bundlePlayRelease` → `app/build/outputs/bundle/playRelease/`.
+
+Both target Android 16 (API 36), which Play requires from 31 August 2026. Store listing text, Play Console answers, icon, feature graphic and the privacy policy are in the repo's `docs/play-store/` and `docs/privacy-policy.md`.
+
+**Signing on Play:** upload the `.aab` signed with your existing key; Play uses it as the *upload key*. By default Google then signs the app with its own key, so the Play app and the GitHub APK can't update each other. Switching between them means uninstalling once: export your shows first.
 
 ## Advanced mode (v3.11, box firmware 4.5+)
 ⋮ menu → **Advanced mode (music + timing sync)**. Runs shows the way the desktop does through a PyroLink, over Bluetooth:
@@ -47,7 +58,7 @@ Every time the app is opened it asks GitHub for the newest release of **gusgusfl
 
 **Publishing a new version:**
 1. Raise `versionCode` / `versionName` in `app/build.gradle.kts`.
-2. Run `./gradlew -PupdateRepo=gusgusflying/pyroigniter assembleRelease`.
+2. Run `./gradlew -PupdateRepo=gusgusflying/pyroigniter assembleGithubRelease`.
 3. Publish it, either way works:
    - **Repo file (what the app checks first):** in the repo, put the APK in `apk/` and update `latest.json` (`{"version":"3.9","apk":"apk/PyroIgniter-v3.9.apk","size":…,"notes":"…"}`).
    - **GitHub Release:** create a release tagged `v3.9` and attach the APK. This is used when there's no `latest.json`.
@@ -164,9 +175,9 @@ app/src/main/java/com/gus/pyroigniter/
   Simulator.kt            dry-run boxes (firmware v3 protocol, in-app only)
   Announcer.kt            text-to-speech + generated siren and buzzer tones
   IgniterViewModel.kt     status parsing, safety logic, shows CRUD, upload/verify, playback
-  MainActivity.kt         permissions, vibration, share sheet, disarm on background, update check on open
-  update/AppUpdater.kt    GitHub Releases check, APK download + verify (package, version, signer), installer hand-off
-  ui/UpdateUi.kt          "Update available" prompt + ⋮ → App updates dialog
+  MainActivity.kt         permissions, vibration, share sheet, disarm on background, store hooks on open
+  (src/github) StoreHooks.kt, update/AppUpdater.kt, ui/UpdateUi.kt   self-updates from GitHub (GitHub build only)
+  (src/play)   StoreHooks.kt                                         no-op: Play does the updating
   show/Show.kt            Show / Effect / RigSettings + JSON
   show/ChannelAssigner.kt automatic box/channel assignment
   show/Vault.kt           effects vault (items shared by every show)
