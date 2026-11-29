@@ -100,10 +100,8 @@ fun main() = application {
                 Item("Auto-place site layout") { state.edit { it.copy(layout = it.layout.autoPlace(it)) } }
             }
             Menu("Firing") {
-                Item("Fire panel", shortcut = KeyShortcut(Key.F, ctrl = true, shift = true)) {
-                    if (f.panelOpen && f.panelTab != com.gus.pyroigniter.desktop.fire.PanelTab.SETTINGS) f.panelOpen = false
-                    else f.openPanel(if (f.connected) com.gus.pyroigniter.desktop.fire.PanelTab.FIRE else com.gus.pyroigniter.desktop.fire.PanelTab.CONNECT)
-                }
+                Item("Shows tab") { f.panelOpen = false }
+                Item("Fire tab", shortcut = KeyShortcut(Key.F, ctrl = true, shift = true)) { f.openPanel(com.gus.pyroigniter.desktop.fire.PanelTab.FIRE) }
                 Item("Settings", shortcut = KeyShortcut(Key.Comma, ctrl = true)) { f.openPanel(com.gus.pyroigniter.desktop.fire.PanelTab.SETTINGS) }
                 Item("Player", enabled = open) { f.panelOpen = false; state.tab = EditorTab.PLAYER }
                 Separator()

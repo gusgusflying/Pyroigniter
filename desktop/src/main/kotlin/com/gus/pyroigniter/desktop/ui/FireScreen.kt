@@ -482,7 +482,7 @@ private fun BoxCard(f: FireState, b: BoxState) {
 
 /** One line per box: how each fired channel's post-fire check came out. */
 @Composable
-private fun FireResults(f: FireState, b: BoxState) {
+internal fun FireResults(f: FireState, b: BoxState) {
     val parts = b.checks.toSortedMap().map { (ch, c) ->
         when (c) {
             FireCheck.PENDING -> "ch $ch checking…"
@@ -497,7 +497,7 @@ private fun FireResults(f: FireState, b: BoxState) {
 
 /** One channel in the selector: click to pick it for firing (only while the box is armed). */
 @Composable
-private fun ChannelSelect(f: FireState, b: BoxState, ch: Int) {
+internal fun ChannelSelect(f: FireState, b: BoxState, ch: Int) {
     val cont = b.board.cont(ch)
     val fired = ch in b.fired
     val can = b.canFire(ch, f.safetyOn, f.testMode)

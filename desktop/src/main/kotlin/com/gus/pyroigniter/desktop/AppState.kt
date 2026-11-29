@@ -20,6 +20,8 @@ import kotlin.math.roundToInt
 enum class EditorTab(val label: String) { TIMELINE("Timeline"), PLAN("Plan"), SITE("Site layout"), PLAYER("Player") }
 enum class RowMode(val label: String) { PACKED("Packed"), CHANNEL("By channel") }
 /** Sections of the Settings tab. */
+enum class ShowsPage { LIBRARY, PRODUCTS }
+
 enum class SettingsSection(val label: String) {
     FIRMWARE("Firmware updates"), APP("App updates"), RADIO("Radio / LoRa"), FIRING("Firing rules"), SOUNDS("Sounds & voice"),
     TESTING("Testing / dry run"), PLAYER("Player")
@@ -68,8 +70,7 @@ class AppState(val storage: Storage = Storage()) {
      * and show the Fire tab; otherwise show the Connect tab. Then start watching USB for firmware.
      */
     suspend fun startup() {
-        fire.openPanel(com.gus.pyroigniter.desktop.fire.PanelTab.CONNECT)
-        autoConnecting = true
+        autoConnecting = true                     // the app opens on the Shows tab; the header shows the search
         try {
             val ports = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.gus.pyroigniter.desktop.fire.LinkPort.list() }
                 .filter { it.looksLikeEsp32 || it.path == fire.portPath }
@@ -79,7 +80,6 @@ class AppState(val storage: Storage = Storage()) {
                 val isLink = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.gus.pyroigniter.desktop.firmware.Probe.isLink(p.path) }
                 if (isLink && fire.link == com.gus.pyroigniter.desktop.fire.LinkStatus.OFF) {
                     fire.refreshPorts(); fire.portPath = p.path; fire.connect(p.path); saveSettings()
-                    fire.panelTab = com.gus.pyroigniter.desktop.fire.PanelTab.FIRE
                     break
                 }
             }
@@ -297,6 +297,45 @@ class AppState(val storage: Storage = Storage()) {
         var i = 2
         while ("$base ($i)" in names) i++
         return "$base ($i)"
+    }
+
+    // ================================================================ product catalog
+    /** Shows tab: the library, or Products and rigging. */
+    var showsPage by mutableStateOf(ShowsPage.LIBRARY)
+    var catalog by mutableStateOf<List<com.gus.pyroigniter.desktop.catalog.CatalogItem>>(emptyList()); private set
+    private var catalogLoaded = false
+    fun loadCatalogOnce() { if (!catalogLoaded) { catalogLoaded = true; catalog = storage.loadCatalog() } }
+    private fun saveCatalog() = runCatching { storage.saveCatalog(catalog) }
+
+    /** Imports a supplier / your own product list. Items from the same file name replace the old ones. */
+    fun importCatalog(file: java.io.File): com.gus.pyroigniter.desktop.catalog.CatalogImport.Result {
+        loadCatalogOnce()
+        val r = com.gus.pyroigniter.desktop.catalog.CatalogImport.parse(file.readText(Charsets.UTF_8).let { t ->
+            if (t.count { it == '\u0000' } > t.length / 4) file.readText(Charsets.UTF_16) else t }, file.nameWithoutExtension)
+        if (r.items.isNotEmpty()) {
+            val mine = catalog.filter { it.timedByYou }.associateBy { it.name.lowercase() + "|" + it.partNo }
+            catalog = catalog.filterNot { it.source == file.nameWithoutExtension && !it.timedByYou } +
+                      r.items.filter { (it.name.lowercase() + "|" + it.partNo) !in mine }
+            saveCatalog()
+        }
+        return r
+    }
+
+    fun deleteCatalogSource(source: String) { catalog = catalog.filterNot { it.source == source }; saveCatalog() }
+
+    /** You timed a spare: store your numbers (they win over the list's from now on). */
+    fun timeCatalogItem(id: String, delayS: Double, durationS: Double?) {
+        catalog = catalog.map { if (it.id == id) it.copy(fuseDelayS = delayS, durationS = durationS ?: it.durationS, timedByYou = true) else it }
+        saveCatalog()
+    }
+
+    /** Adds the product to your Effects (once); with a show open, also places it at the cursor. */
+    fun addFromCatalog(c: com.gus.pyroigniter.desktop.catalog.CatalogItem) {
+        val existing = vault.firstOrNull { it.name.equals(c.name, ignoreCase = true) }
+        val item = existing ?: c.toVault().also { addVaultItem(it) }
+        vaultSelection = item.id
+        if (openShow != null) { place(item, cursorS); message = "Added ${c.name} at ${"%.1f".format(cursorS)} s" }
+        else message = "${c.name} is in your Effects"
     }
 
     // ================================================================ vault

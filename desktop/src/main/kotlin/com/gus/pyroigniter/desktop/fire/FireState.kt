@@ -188,7 +188,7 @@ class FireState(val voice: Announcer = Announcer()) {
         val Ui = java.util.concurrent.Executor { javax.swing.SwingUtilities.invokeLater(it) }.asCoroutineDispatcher()
     }
     private val scope = CoroutineScope(SupervisorJob() + Ui)
-    private val time = DateTimeFormatter.ofPattern("HH:mm:ss")
+    private val time = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
     // ---------------------------------------------------------------- UI state
     var ports by mutableStateOf<List<PortInfo>>(emptyList()); private set
@@ -231,7 +231,7 @@ class FireState(val voice: Announcer = Announcer()) {
     fun setSounds(on: Boolean, announce: Boolean = true) { soundsOn = on; voice.enabled = on; if (on && announce) voice.say("Voice on.") }
     var panelOpen by mutableStateOf(false)
     var panelTab by mutableStateOf(PanelTab.CONNECT)
-    fun openPanel(tab: PanelTab) { panelTab = tab; panelOpen = true }
+    fun openPanel(tab: PanelTab) { panelTab = if (tab == PanelTab.CONNECT) PanelTab.FIRE else tab; panelOpen = true }
     var toast by mutableStateOf<String?>(null)
     /** Set when a run ends; the Player shows it until the next start. */
     var lastResult by mutableStateOf<String?>(null); private set
@@ -338,7 +338,7 @@ class FireState(val voice: Announcer = Announcer()) {
                 override fun close() = p.close()
             }
             self = t
-            transport = t
+            transport = Recorded(t)
             simulated = false
             afterOpen("PyroLink on $path")
         } catch (e: Exception) {
@@ -350,12 +350,12 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Dry run: a simulated PyroLink with [n] boxes. Nothing real is touched. */
     fun connectSimulator(n: Int = 2) {
         disconnect()
-        log = emptyList()                         // a dry run starts with a clean log (and ends with one)
+        log = emptyList(); traffic.clear()                         // a dry run starts with a clean log (and ends with one)
         simOutOfRange = emptySet()
         simNoMatches = emptySet()
         simStayClosed = emptySet()
         link = LinkStatus.CONNECTING
-        transport = SimLink(n, ::onLineFromThread)
+        transport = Recorded(SimLink(n, ::onLineFromThread))
         simulated = true
         afterOpen("🧪 DRY RUN: simulated PyroLink with $n box(es). Nothing real is connected.")
     }
@@ -373,7 +373,7 @@ class FireState(val voice: Announcer = Announcer()) {
     fun disconnect() {
         val t = transport
         if (t == null) {                           // nothing open, but never leave a dry run stuck on
-            if (simulated) { markLinkDown("Dry run off"); endDryRun(); log = emptyList(); log("Dry run off: the log starts fresh") }
+            if (simulated) { markLinkDown("Dry run off"); endDryRun(); log = emptyList(); traffic.clear(); log("Dry run off: the log starts fresh") }
             return
         }
         val wasSim = simulated
@@ -382,7 +382,7 @@ class FireState(val voice: Announcer = Announcer()) {
         transport = null
         t.close()
         markLinkDown(if (wasSim) "Dry run off" else "Disconnected")
-        if (wasSim) { endDryRun(); log = emptyList(); log("Dry run off: the log starts fresh") }
+        if (wasSim) { endDryRun(); log = emptyList(); traffic.clear(); log("Dry run off: the log starts fresh") }
     }
 
     /** Leaving a dry run: forget the pretend boxes and their settings, so nothing of it lingers. */
@@ -433,6 +433,15 @@ class FireState(val voice: Announcer = Announcer()) {
         log("⚠ $msg")
     }
 
+    /** Every line to and from the PyroLink, for the Fire tab's raw log. */
+    val traffic = Traffic()
+    /** Milliseconds since the PyroLink's last report (0 = none yet). */
+    val linkReportAgeMs get() = if (lastLinkReport == 0L) 0L else System.currentTimeMillis() - lastLinkReport
+    private inner class Recorded(val inner: Transport) : Transport {
+        override fun write(line: String): Boolean { traffic.add(true, line); return inner.write(line) }
+        override fun close() = inner.close()
+    }
+
     /** Firmware relay replies ({"t":"ota"}) go straight here, off the UI thread (FirmwareUpdater). */
     @Volatile var otaListener: ((JSONObject) -> Unit)? = null
 
@@ -440,6 +449,7 @@ class FireState(val voice: Announcer = Announcer()) {
     fun writeLink(line: String): Boolean = if (simulated) false else transport?.write(line) ?: false
 
     private fun onLineFromThread(line: String) {
+        traffic.add(false, line)
         if (line.startsWith("{\"t\":\"ota\"")) {
             runCatching { JSONObject(line) }.getOrNull()?.let { j -> otaListener?.invoke(j) }
             return
@@ -459,8 +469,12 @@ class FireState(val voice: Announcer = Announcer()) {
         val t = transport ?: return false
         val id = nextId.getAndIncrement()
         val d = CompletableDeferred<Boolean>().also { acks[id] = it }
+        val sentNs = System.nanoTime()
         if (!t.write("@$no:$id $cmd")) { acks.remove(id); return false }
-        return withTimeoutOrNull(2500) { d.await() } ?: run { acks.remove(id); false }
+        val ok = withTimeoutOrNull(2500) { d.await() }
+        val ms = (System.nanoTime() - sentNs) / 1_000_000
+        traffic.note(no, if (ok == null) "✗ no ack for #$id ($cmd) after $ms ms" else "ack #$id ${if (ok) "ok" else "REFUSED"} · $ms ms · $cmd")
+        return ok ?: run { acks.remove(id); false }
     }
 
     // ---------------------------------------------------------------- incoming
@@ -1080,7 +1094,7 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Dry run only: pretend a box walked out of ESP-NOW range, to rehearse the LoRa failover. */
     var simOutOfRange by mutableStateOf<Set<Int>>(emptySet()); private set
     fun dryRunOutOfRange(no: Int, out: Boolean) {
-        val t = transport as? SimLink ?: return
+        val t = (transport as? Recorded)?.inner as? SimLink ?: return
         t.setOutOfRange(no, out)
         simOutOfRange = if (out) simOutOfRange + no else simOutOfRange - no
     }
@@ -1088,7 +1102,7 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Dry run only: connect/disconnect the pretend e-matches on a box. */
     var simNoMatches by mutableStateOf<Set<Int>>(emptySet()); private set
     fun dryRunMatches(no: Int, connected: Boolean) {
-        val t = transport as? SimLink ?: return
+        val t = (transport as? Recorded)?.inner as? SimLink ?: return
         t.setMatches(no, connected)
         simNoMatches = if (connected) simNoMatches - no else simNoMatches + no
     }
@@ -1096,7 +1110,7 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Dry run only: fired matches on a box keep continuity (to rehearse the post-fire rule). */
     var simStayClosed by mutableStateOf<Set<Int>>(emptySet()); private set
     fun dryRunStayClosed(no: Int, on: Boolean) {
-        val t = transport as? SimLink ?: return
+        val t = (transport as? Recorded)?.inner as? SimLink ?: return
         t.setStayClosed(no, on)
         simStayClosed = if (on) simStayClosed + no else simStayClosed - no
     }

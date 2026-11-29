@@ -47,6 +47,12 @@ class Storage(val root: File = defaultRoot()) {
 
     fun deleteShow(id: String) { File(showsDir, "$id.json").delete() }
 
+    private val catalogFile = File(root, "catalog.json")
+    fun loadCatalog(): List<com.gus.pyroigniter.desktop.catalog.CatalogItem> =
+        runCatching { com.gus.pyroigniter.desktop.catalog.CatalogJson.fromJson(org.json.JSONObject(catalogFile.readText())) }.getOrDefault(emptyList())
+    fun saveCatalog(items: List<com.gus.pyroigniter.desktop.catalog.CatalogItem>) =
+        atomicWrite(catalogFile, com.gus.pyroigniter.desktop.catalog.CatalogJson.toJson(items).toString(1))
+
     fun loadVault(): List<VaultItem> =
         runCatching { VaultJson.fromJson(JSONObject(vaultFile.readText())) }.getOrDefault(emptyList())
 

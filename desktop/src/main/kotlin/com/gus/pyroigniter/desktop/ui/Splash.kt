@@ -86,7 +86,7 @@ private fun ease(x: Float) = 1f - (1f - x.coerceIn(0f, 1f)).let { it * it * it }
 private fun phase(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 
 /** The logo burst (same geometry as the app icon: 8 long rays, 8 short, 16 sparks, a hot core). */
-private fun DrawScope.drawBurst(t: Float) {
+internal fun DrawScope.drawBurst(t: Float) {
     val c = center
     val u = size.minDimension / 70f                       // icon units (the logo is 70 wide)
     val grad = Brush.radialGradient(Burst, center = c, radius = 30f * u)

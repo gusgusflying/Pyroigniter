@@ -48,14 +48,26 @@ From 2.4 on, new versions come as a small **`PyroIgniter-update-<version>.pyroup
 
 **2.4 itself has to be installed the normal way once** (it adds the part that loads updates). After that, use update files.
 
-## Panel tabs
-**Connect · Fire · Settings** (top-bar buttons, `Ctrl+Shift+F` for the fire panel, `Ctrl+,` for Settings):
-- **Start-up:** the panel opens on its own. If a PyroLink answers on a USB port (the last one used first), the app connects and opens **Fire**. Otherwise it opens **Connect**.
-- **Connect:** port picker and the boards plugged in by USB with their firmware. Connecting switches to Fire.
-- **Fire:** safety switch, box cards (arm switch + channel selector) and the log. Nothing to configure here.
-- **Settings → Testing / dry run:** the no-match test and dry-run switches, plus the dry run's pretend-hardware controls.
-- **Settings → Sounds & voice:** the phone app's voice and warning sounds (on by default).
-- **Settings:** Firmware updates · App updates · Radio / LoRa · Firing rules (post-fire check) · Player (countdown, speaker delay).
+## Main page (2.6)
+One window, one header: the logo, the **Shows** and **Fire** tabs, live status (PyroLink, dry run, test, LoRa, safety), the ⚙ settings button, and **ABORT** whenever anything is live. The app opens on **Shows**; if a PyroLink is plugged in it connects in the background (the header shows it). `Ctrl+Shift+F` = Fire tab, `Ctrl+,` = Settings.
+
+![Shows](../docs/screens/desktop-shows.png)
+
+**Shows tab (dressed up):** a banner with your totals and the main actions, and a card per show with cover art drawn from its own effects (one burst per product in its channel colour), a mini timeline, and plan / music status. Open a show for the Timeline, Plan, Site and Player tabs as before.
+
+**Shows → Products and rigging:**
+- **Product catalog:** import a supplier's price list or your own spreadsheet as CSV or tab-separated text (Excel: Save As CSV or "Unicode Text"). Columns are matched by name: Description / Name, Part Number / SKU, Manufacturer / Brand, Type / Category, Shots / Tubes, Prefire / Fuse Delay / Lift, Duration, Size. Finale 3D inventory exports work as they are. Times in seconds, or milliseconds (detected). Search by name, maker, part number or size; filter by type; **Add** puts it in your Effects (and at the cursor of the open show). Re-importing a file of the same name replaces its products.
+- **Time it:** suppliers rarely publish fuse delay. Time a spare (light to first effect) and enter it: your numbers win over any list's, and stay when the list is re-imported.
+- **Fuse types** with typical burn rates (standard / slow / American / quick visco, time fuse, black match, quickmatch). In a show's rig settings, **Fuse type** sets the name and a typical rate; then time 12 in of your own roll.
+- **Igniters:** MJG Firewire, MJG J-Tek, Davey Bickford 2001/2004, generic 12 V igniters, Talon clip-ons, with resistance, no-fire, all-fire and recommended current from the makers' / sellers' sheets. Each show's rig picks one and checks the current per channel: battery ÷ (box resistance + leads + matches in series, at their highest resistance). OK at or above the recommended current, Marginal between all-fire and recommended, red below all-fire.
+
+![Products](../docs/screens/desktop-products.png)
+
+**Fire tab (bare bones, raw numbers):** link line (PyroLink release and board, port, Wi-Fi channel, LoRa mode, clock, report age), safety switch and ABORT ALL, then one card per box with every number it reports (path, RSSI and average, LoRa RSSI/SNR, status age, key volts, pack volts / % / type, continuity mask, owner, queue, sync error, show, firmware), the arm switch and channels. The log has millisecond times and four views: **All** (events + every command with its acknowledgement round trip), **Events**, **Raw** (every line to and from the PyroLink, heartbeats and status included), and a per-box filter; **Pause**, **Copy**, **Save**.
+
+![Fire](../docs/screens/desktop-fire.png)
+
+**Settings (⚙):** Firmware updates · App updates · Radio / LoRa · Firing rules · Sounds & voice · Testing / dry run · Player.
 
 ## Firing
 The **firing bar** sits across the top of every screen. It shows the PyroLink link, how many boxes are linked, SAFETY ON/OFF, and a red **ABORT** whenever anything is live.

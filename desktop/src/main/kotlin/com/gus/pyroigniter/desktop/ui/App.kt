@@ -55,9 +55,12 @@ fun App(state: AppState) {
         PlaybackClock(state)
 
         Column(Modifier.fillMaxSize().background(Bg)) {
-            FireBar(state)
+            MainHeader(state)
             Box(Modifier.weight(1f)) {
-                Column(Modifier.fillMaxSize()) {
+                when (state.mainTab) {
+                    MainTab.FIRE -> FirePage(state)
+                    MainTab.SETTINGS -> SettingsPage(state)
+                    MainTab.SHOWS -> Column(Modifier.fillMaxSize()) {
                     if (state.openShow == null) Box(Modifier.weight(1f)) { LibraryScreen(state) }
                     else {
                         EditorHeader(state)
@@ -70,8 +73,8 @@ fun App(state: AppState) {
                             }
                         }
                     }
+                    }
                 }
-                if (state.fire.panelOpen) FireScreen(state)
                 if (state.fire.fireOverlay) FireOverlay(state)
                 if (state.phone.dialogOpen) SendToPhoneDialog(state)
             }

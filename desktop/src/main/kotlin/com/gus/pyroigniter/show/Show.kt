@@ -57,6 +57,11 @@ data class RigSettings(
     val boardChannels: Int = 8,             // channels per box
     val boxes: Int = 1,                     // firing boxes used by this show
     val autoChannels: Boolean = true,       // app picks box + channel for every effect
+    // igniters (desktop 2.6+; the phone app doesn't use these yet and drops them if it re-saves the show)
+    val matchType: String = "MJG Firewire",
+    val firingVolts: Double = 12.0,         // firing battery
+    val boxOhms: Double = 2.0,              // series resistance in each box channel (limit resistor + MOSFET)
+    val leadOhms: Double = 0.5,             // firing wire, both conductors (meter a loop to know yours)
 )
 
 data class Show(
@@ -84,6 +89,8 @@ object ShowJson {
             put("boardChannels", s.rig.boardChannels)
             put("boxes", s.rig.boxes)
             put("autoChannels", s.rig.autoChannels)
+            put("matchType", s.rig.matchType); put("firingVolts", s.rig.firingVolts)
+            put("boxOhms", s.rig.boxOhms); put("leadOhms", s.rig.leadOhms)
         })
         put("layout", LayoutJson.toJson(s.layout))
         put("effects", JSONArray().apply {
@@ -111,6 +118,10 @@ object ShowJson {
             boxes = r.optInt("boxes", d.boxes).coerceIn(1, 8),
             // shows saved before v3.3 had hand-picked channels: keep them unless told otherwise
             autoChannels = r.optBoolean("autoChannels", false),
+            matchType = r.optString("matchType", d.matchType),
+            firingVolts = r.optDouble("firingVolts", d.firingVolts),
+            boxOhms = r.optDouble("boxOhms", d.boxOhms),
+            leadOhms = r.optDouble("leadOhms", d.leadOhms),
         )
         val arr = j.optJSONArray("effects") ?: JSONArray()
         val effects = (0 until arr.length()).map { i ->

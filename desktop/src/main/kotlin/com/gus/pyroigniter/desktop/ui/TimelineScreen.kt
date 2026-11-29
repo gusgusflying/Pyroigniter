@@ -412,6 +412,7 @@ private fun ShowSettings(state: AppState) {
 
     HorizontalDivider(color = Line)
     SectionTitle("Fuse and matches")
+    FuseTypePicker(state)
     CommitField(state, rig.fuseName, { v -> state.edit { it.copy(rig = it.rig.copy(fuseName = v.ifBlank { "Visco" })) } }, label = "Delay fuse")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         NumField(state, "Burn rate", rig.fuseSecondsPerInch, "s/in", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(fuseSecondsPerInch = v)) } }
@@ -423,7 +424,56 @@ private fun ShowSettings(state: AppState) {
         NumField(state, "Matches / cue", rig.matchesPerCue.toDouble(), "", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(matchesPerCue = v.roundToInt().coerceAtLeast(1))) } }
         NumField(state, "Spare", rig.spareMatches.toDouble(), "", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(spareMatches = v.roundToInt())) } }
     }
+    MatchTypePicker(state)
     Text("Select an effect on the timeline to edit it.", color = Muted, fontSize = 11.sp)
+}
+
+/** Pick a fuse type: sets its name and typical burn rate (then time your own roll). */
+@Composable
+private fun FuseTypePicker(state: AppState) {
+    val rig = state.openShow?.rig ?: return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Fuse type: " + (com.gus.pyroigniter.desktop.catalog.Fuses.byName(rig.fuseName)?.let { "${it.name} · ${it.display}" } ?: "${rig.fuseName} (custom)") + " ▾", fontSize = 12.sp)
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            com.gus.pyroigniter.desktop.catalog.Fuses.all.forEach { t ->
+                DropdownMenuItem(text = { Column { Text("${t.name} · ${t.display}"); Text(t.use, color = Muted, fontSize = 11.sp) } }, onClick = {
+                    open = false
+                    state.edit { it.copy(rig = it.rig.copy(fuseName = t.name, fuseSecondsPerInch = Math.round(t.nominalSPerIn * 1000) / 1000.0)) }
+                })
+            }
+        }
+    }
+}
+
+/** Pick the igniters this show uses; shows the current each channel gets and whether that's enough. */
+@Composable
+private fun MatchTypePicker(state: AppState) {
+    val rig = state.openShow?.rig ?: return
+    var open by remember { mutableStateOf(false) }
+    val m = com.gus.pyroigniter.desktop.catalog.Matches.byName(rig.matchType)
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("Igniters: ${m.name} ▾", fontSize = 12.sp) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            com.gus.pyroigniter.desktop.catalog.Matches.all.forEach { t ->
+                DropdownMenuItem(text = { Column {
+                    Text("${t.name} · ${fmtNum(t.ohms)}${if (t.ohmsMax > t.ohms) "–${fmtNum(t.ohmsMax)}" else ""} Ω · all-fire ${fmtNum(t.allFireA)} A")
+                    Text(t.note, color = Muted, fontSize = 11.sp)
+                } }, onClick = { open = false; state.edit { it.copy(rig = it.rig.copy(matchType = t.name)) } })
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NumField(state, "Battery", rig.firingVolts, "V", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(firingVolts = v)) } }
+        NumField(state, "Box R", rig.boxOhms, "Ω", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(boxOhms = v)) } }
+        NumField(state, "Leads", rig.leadOhms, "Ω", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(leadOhms = v)) } }
+    }
+    val c = com.gus.pyroigniter.desktop.catalog.Matches.check(m, rig.firingVolts, rig.boxOhms, rig.leadOhms, rig.matchesPerCue)
+    Text((if (rig.matchesPerCue > 1) "${rig.matchesPerCue} in series: " else "") + c.text, fontSize = 11.sp,
+         color = when (c.verdict) { com.gus.pyroigniter.desktop.catalog.Matches.Verdict.OK -> Green; com.gus.pyroigniter.desktop.catalog.Matches.Verdict.MARGINAL -> Amber; else -> Red })
+    Text("Worst case: highest match resistance from the maker's specs. Meter a loop of your firing wire for Leads.", color = Muted, fontSize = 11.sp)
 }
 
 @Composable
