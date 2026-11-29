@@ -1,8 +1,8 @@
 {
-  "version": "2.4.6",
-  "file": "desktop-updates/PyroIgniter-update-2.4.6.pyroupdate",
-  "size": 1222445,
-  "sha256": "a326f535503ddc34088669cc369b31227518263a6422f41b8c0af6b7318eb406",
+  "version": "2.4.7",
+  "file": "desktop-updates/PyroIgniter-update-2.4.7.pyroupdate",
+  "size": 1224842,
+  "sha256": "ca8aa83c8ba22b1f588e1fb04ad205340e0fcf1cc486f8f911631dac6ce77103",
   "deps": "3232b08b98999a28",
-  "notes": "New box firmware 4.6.0 and PyroLink 1.4.0: start-up animation, status icons, battery top right, channels only when armed or picked. Dry run now turns off properly and clears the log."
+  "notes": "End dry run now always works, also with a real PyroLink plugged in (it used to do nothing after the dry run replaced the PyroLink). Carries box firmware 4.6.1: phones stay connected and stop asking to pair again while a PyroLink is running. Update your boxes from Firmware updates."
 }

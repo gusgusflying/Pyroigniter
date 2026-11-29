@@ -416,7 +416,10 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setDryRun(on: Boolean, boxes: Int = _ui.value.dryRunBoxes) {
         val s = _ui.value
-        if (s.anyShowActive) { _toasts.tryEmit("Stop the show first"); return }
+        if (s.anyShowActive) {
+            // Leaving a dry run always works: stop the pretend show. A real show still has to be stopped first.
+            if (!on && s.dryRun) abortRun("Dry run ended") else { _toasts.tryEmit("Stop the show first"); return }
+        }
         val n = boxes.coerceIn(1, 4)
         _ui.update { it.copy(safetyOn = true, run = null, cdSelection = emptySet(), dryRunBoxes = n, log = emptyList()) }   // fresh log both ways
         if (on) {

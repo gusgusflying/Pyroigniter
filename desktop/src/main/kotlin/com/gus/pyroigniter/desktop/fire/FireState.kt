@@ -328,11 +328,16 @@ class FireState(val voice: Announcer = Announcer()) {
         link = LinkStatus.CONNECTING
         portPath = path
         try {
-            transport = object : Transport {
-                val p = LinkPort.open(path, ::onLineFromThread) { why -> scope.launch { onTransportClosed(why) } }
+            var self: Transport? = null
+            val t = object : Transport {
+                // The close callback belongs to this port only: when a dry run replaces it, the old
+                // port's late "closed" must not tear down the pretend link that took its place.
+                val p = LinkPort.open(path, ::onLineFromThread) { why -> scope.launch { onTransportClosed(self, why) } }
                 override fun write(line: String) = p.write(line)
                 override fun close() = p.close()
             }
+            self = t
+            transport = t
             simulated = false
             afterOpen("PyroLink on $path")
         } catch (e: Exception) {
@@ -365,7 +370,11 @@ class FireState(val voice: Announcer = Announcer()) {
     }
 
     fun disconnect() {
-        val t = transport ?: return
+        val t = transport
+        if (t == null) {                           // nothing open, but never leave a dry run stuck on
+            if (simulated) { markLinkDown("Dry run off"); endDryRun(); log = emptyList(); log("Dry run off: the log starts fresh") }
+            return
+        }
         val wasSim = simulated
         if (anyLive) { t.write("ABORT") }
         heartbeatJob?.cancel(); heartbeatJob = null
@@ -386,12 +395,18 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Settings / Fire tab: dry run on (2 pretend boxes) or off. */
     fun setDryRun(on: Boolean) {
         if (on == simulated) return
-        if (anyLive || run != null) { say("Disarm everything first"); return }
-        if (on) connectSimulator(2) else disconnect()
+        if (on) {
+            if (anyLive || run != null) { say("Disarm everything first"); return }
+            connectSimulator(2)
+        } else {
+            // Ending a dry run always works: stop any pretend show and disarm the pretend boxes first.
+            if (run != null || anyLive) abortAll("Dry run ended")
+            disconnect()
+        }
     }
 
-    private fun onTransportClosed(why: String?) {
-        if (transport == null) return
+    internal fun onTransportClosed(which: Transport?, why: String?) {
+        if (transport == null || transport !== which) return
         transport = null
         heartbeatJob?.cancel()
         markLinkDown("PyroLink disconnected" + (why?.let { " ($it)" } ?: ""))

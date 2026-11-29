@@ -57,7 +57,14 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <BLESecurity.h>
+#if defined(CONFIG_BLUEDROID_ENABLED)
+#include <esp_gap_ble_api.h>      // ESP32 (DevKit): Bluedroid stack
+#elif defined(CONFIG_NIMBLE_ENABLED)
+#include "host/ble_hs.h"          // ESP32-S3 (Heltec V3): NimBLE stack
+#include "host/ble_store.h"
+#endif
 #include <esp_partition.h>
+#include <esp_coexist.h>
 #include <mbedtls/base64.h>
 #include "PyroNet.h"
 
@@ -87,11 +94,12 @@ constexpr int PIN_KEY      = 5;
 constexpr int PIN_BAT      = 7;    // battery sense: 100k from BAT+ (before the arm key) / 20k to GND (optional)
 constexpr int PIN_BUZZER   = 6;
 constexpr int PIN_LED      = 35;
-constexpr int PIN_BUTTON   = 0;    // PRG button: screen pages only
+constexpr int PIN_BUTTON   = 0;    // PRG button: screen pages; hold 5 s (SAFE) = forget paired phones
 constexpr int PIN_LORA_NSS = 8;
 static_assert(NUM_CHANNELS == 8, "Heltec V3 pin map supports 8 channels");
 #else
 #define HAS_OLED 0
+constexpr int PIN_BUTTON   = 0;    // BOOT button (after start-up): hold 5 s while SAFE = forget paired phones
 constexpr int PIN_SR_DATA  = 23;
 constexpr int PIN_SR_CLK   = 18;
 constexpr int PIN_SR_LATCH = 19;
@@ -117,7 +125,7 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 #endif
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.6.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.6.1"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -198,6 +206,7 @@ static const char* srcName(Src s) { return s == SRC_BLE ? "phone" : s == SRC_NET
 
 static volatile bool bleConnected      = false;
 static volatile bool bleJustDisconnect = false;
+static volatile bool blePaired = false;          // link encrypted (paired / bond restored)
 static BLEServer*         server = nullptr;
 static BLECharacteristic* txChar = nullptr;
 
@@ -1164,7 +1173,7 @@ static void processLora() {}
 
 static void setupRadio() {
   myNonce = pnNewNonce();
-  if (!pnBegin()) { Serial.println("{\"t\":\"evt\",\"evt\":\"radio_failed\"}"); return; }
+  if (!pnBegin(true)) { Serial.println("{\"t\":\"evt\",\"evt\":\"radio_failed\"}"); return; }
   esp_now_register_recv_cb(onRecv);
 #if PN_HAS_LORA
   // Always listening on LoRa; it only ever transmits to answer the PyroLink.
@@ -1174,8 +1183,8 @@ static void setupRadio() {
 
 // ============================== BLE (phone) =================================
 class ServerCB : public BLEServerCallbacks {
-  void onConnect(BLEServer*) override { bleConnected = true; }
-  void onDisconnect(BLEServer*) override { bleConnected = false; bleJustDisconnect = true; }
+  void onConnect(BLEServer*) override { bleConnected = true; blePaired = false; }
+  void onDisconnect(BLEServer*) override { bleConnected = false; blePaired = false; bleJustDisconnect = true; }
 };
 
 class RxCB : public BLECharacteristicCallbacks {
@@ -1188,6 +1197,50 @@ class RxCB : public BLECharacteristicCallbacks {
   }
 };
 
+// Pairing results come in on the Bluetooth task; the loop shows them (screen / log).
+static volatile uint8_t pairEvent = 0;            // 1 = paired, 2 = failed
+class SecCB : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override { return BLE_PASSKEY; }
+  void onPassKeyNotify(uint32_t) override {}
+  bool onSecurityRequest() override { return true; }
+  bool onConfirmPIN(uint32_t) override { return false; }   // no numeric comparison: passkey entry only (as before)
+  // A failed pairing is shown on the screen. We don't delete the bond here: a radio
+  // timeout is not a key mismatch, and dropping a good bond makes the phone re-pair.
+  // Stale pairings are cleared by holding PRG / BOOT 5 s (forgetAllPhones).
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  void onAuthenticationComplete(esp_ble_auth_cmpl_t d) override {
+    if (d.success) { blePaired = true; pairEvent = 1; return; }
+    pairEvent = 2;
+  }
+#elif defined(CONFIG_NIMBLE_ENABLED)
+  void onAuthenticationComplete(ble_gap_conn_desc*, int status) override {
+    if (status == 0) { blePaired = true; pairEvent = 1; return; }
+    pairEvent = 2;
+  }
+#endif
+};
+
+/** Forget every paired phone (hold the PRG / BOOT button 5 s while SAFE). */
+static void forgetAllPhones() {
+  int n = 0;
+#if defined(CONFIG_BLUEDROID_ENABLED)
+  n = esp_ble_get_bond_device_num();
+  if (n > 0) {
+    esp_ble_bond_dev_t* list = (esp_ble_bond_dev_t*)malloc(sizeof(esp_ble_bond_dev_t) * n);
+    if (list && esp_ble_get_bond_device_list(&n, list) == ESP_OK)
+      for (int i = 0; i < n; i++) esp_ble_remove_bond_device(list[i].bd_addr);
+    free(list);
+  }
+#elif defined(CONFIG_NIMBLE_ENABLED)
+  ble_addr_t peers[16]; int cnt = 0;
+  if (ble_store_util_bonded_peers(peers, &cnt, 16) == 0) n = cnt;
+  ble_store_clear();
+#endif
+  if (bleConnected && server) server->disconnect(server->getConnId());
+  char b[80]; snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"pairings_cleared\",\"n\":%d}", n < 0 ? 0 : n);
+  Serial.println(b);
+}
+
 static void setupBLE() {
   BLEDevice::init(DEVICE_NAME);
   BLEDevice::setMTU(247);
@@ -1197,6 +1250,7 @@ static void setupBLE() {
   sec->setCapability(ESP_IO_CAP_OUT);
   sec->setAuthenticationMode(true, true, true);
   sec->setForceAuthentication(true);
+  BLEDevice::setSecurityCallbacks(new SecCB());
 
   server = BLEDevice::createServer();
   server->setCallbacks(new ServerCB());
@@ -1466,8 +1520,9 @@ static void displayUpdate() {
   const uint32_t now = millis();
   const bool down = digitalRead(PIN_BUTTON) == LOW;
   if (down != btnWasDown && now - btnChangedAt > 40) {
+    const uint32_t heldFor = now - btnChangedAt;
     btnWasDown = down; btnChangedAt = now;
-    if (down) { page = (page + 1) % 2; lastDraw = 0; }
+    if (!down && heldFor < 1000) { page = (page + 1) % 2; lastDraw = 0; }   // short press: next page
   }
   const bool anim = now - bootAnimAt < BOOT_ANIM_MS && state == State::SAFE;
   if (now - lastDraw < (anim ? 30 : DRAW_INTERVAL_MS)) return;
@@ -1488,6 +1543,41 @@ static void displayBegin() {}
 static void displayUpdate() {}
 #endif
 
+// ============================== PAIRING HOUSEKEEPING ========================
+static uint32_t btnDownAt = 0;
+static int      btnStage = 0;
+// Radio sharing: while a phone is connecting / pairing, Bluetooth gets first call on the
+// antenna so pairing finishes even with a busy ESP-NOW link (PyroLink beacons). Once the
+// link is encrypted, back to balanced so ESP-NOW commands keep their full share.
+static void serviceCoex() {
+  static int8_t cur = -1;
+  const int8_t want = (bleConnected && !blePaired) ? 1 : 0;
+  if (want == cur) return;
+  cur = want;
+  esp_coex_preference_set(want ? ESP_COEX_PREFER_BT : ESP_COEX_PREFER_BALANCE);
+}
+
+static void servicePairing(uint32_t now) {
+  serviceCoex();
+  if (pairEvent) {
+    const uint8_t e = pairEvent; pairEvent = 0;
+    if (e == 1) { lcdNote("Phone ", "paired"); Serial.println("{\"t\":\"evt\",\"evt\":\"paired\"}"); }
+    else { lcdNote("Pairing failed: ", "retry"); Serial.println("{\"t\":\"evt\",\"evt\":\"pair_failed\"}"); }
+  }
+  // Hold the button 5 s while SAFE: forget all paired phones (they pair again with the passkey).
+  const bool down = digitalRead(PIN_BUTTON) == LOW;
+  if (!down || state != State::SAFE) { btnDownAt = 0; btnStage = 0; return; }
+  if (!btnDownAt) { btnDownAt = now ? now : 1; return; }
+  const uint32_t held = now - btnDownAt;
+  if (btnStage < 1 && held > 1500) { btnStage = 1; lcdNote("Hold to forget ", "phones..."); }
+  if (btnStage == 1 && held > 5000) {
+    btnStage = 2;
+    forgetAllPhones();
+    lcdNote("Forgot phones: ", "pair again");
+    beep(400, TONE_OK_HZ);
+  }
+}
+
 // ============================== SETUP / LOOP ================================
 void setup() {
   digitalWrite(PIN_SR_OE, HIGH);
@@ -1505,8 +1595,8 @@ void setup() {
 
   Serial.setRxBufferSize(1024);
   Serial.begin(115200);
-#if HAS_OLED
   pinMode(PIN_BUTTON, INPUT_PULLUP);
+#if HAS_OLED
   displayBegin();
 #endif
   analogReadResolution(12);
@@ -1576,6 +1666,7 @@ void loop() {
   processRadio();
   processLora();
   pollUsb();
+  servicePairing(now);
   Cmd cmd;
   while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) { cmdAtUs = cmd.atUs ? cmd.atUs : esp_timer_get_time(); handleCommand(cmd.text, cmd.src); }
 

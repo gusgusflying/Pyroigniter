@@ -45,6 +45,17 @@ Both links carry the **same v3 text protocol**, so the phone and desktop see the
   - **countdown/show:** a big T-/T+ clock, the show's channels (X = fired, bracket = next), and "Cue 3/12 · sync +2 ms".
 - **Bottom:** box number and the loaded show, or the latest message for 8 s.
 - **PRG button:** every channel in words (OK / open / FIRED / FIRED?); press again to go back.
+- **Forget paired phones:** while SAFE, hold PRG (Heltec) or BOOT (DevKit) for 5 s. The screen says
+  "Forget phones: pair again". Also forget the box in the phone's Bluetooth settings, then pair again with the passkey.
+
+### Phone + PyroLink at the same time (4.6.1)
+
+A box shares one 2.4 GHz radio between Bluetooth (phone) and ESP-NOW (PyroLink). Before 4.6.1 the box
+forced Wi-Fi power save off, which Espressif's coexistence scheduler doesn't support with Bluetooth on: with a
+PyroLink running, the phone kept dropping and asking to pair again. 4.6.1 uses Wi-Fi modem sleep on the boxes
+(no added ESP-NOW delay, since the boxes never join an access point), gives Bluetooth first call on the radio
+while a phone is connecting or pairing, and no longer deletes a pairing after a failed attempt (a radio timeout
+isn't a wrong key). The PyroLink itself has no Bluetooth and keeps power save off.
 - **`SEL <mask>`** (new command, any link) tells the box which channels are picked. It's for the screen only and can never fire anything. It clears on disarm, on the phone disconnecting, or after 2 minutes without a refresh.
 - **Preview without hardware:** `scripts/oled/build.sh` (repo) renders the real display code to PNGs on a PC.
 

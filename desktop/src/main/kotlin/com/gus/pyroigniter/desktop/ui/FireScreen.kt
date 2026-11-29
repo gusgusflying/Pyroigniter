@@ -274,7 +274,7 @@ private fun FireTab(state: AppState) {
             if (f.simulated) Panel {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("DRY RUN: pretend boxes, nothing real is connected.", color = Amber, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { f.setDryRun(false) }, enabled = !f.anyLive && f.run == null) { Text("End dry run") }
+                    OutlinedButton(onClick = { f.setDryRun(false) }) { Text("End dry run") }
                 }
             }
             if (f.boxes.isEmpty() && f.connected) Panel {
@@ -536,13 +536,13 @@ internal fun DryRunPanel(state: AppState) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = f.simulated, onCheckedChange = { on -> f.setDryRun(on) },
-                   enabled = !f.anyLive && f.run == null, colors = SwitchDefaults.colors(checkedTrackColor = Amber))
+                   enabled = f.simulated || (!f.anyLive && f.run == null), colors = SwitchDefaults.colors(checkedTrackColor = Amber))
             Text("Dry run (2 simulated boxes)", color = if (f.simulated) Amber else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                  modifier = Modifier.weight(1f))
         }
         Text("Rehearse with a pretend PyroLink and boxes: arming, firing, shows, LoRa failover and the post-fire check all behave like the real thing, " +
              "but nothing real is touched. Turning it on disconnects a real PyroLink; turning it off ends the dry run. " +
-             "Can't be switched while anything is armed.", color = Muted, fontSize = 12.sp)
+             "Can't be turned on while anything is armed; turning it off always works (pretend shows stop, pretend boxes disarm).", color = Muted, fontSize = 12.sp)
         if (f.simulated) f.boxes.forEach { b ->
             Text(b.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

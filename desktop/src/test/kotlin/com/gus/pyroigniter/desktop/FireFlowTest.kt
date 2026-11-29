@@ -218,15 +218,18 @@ class FireFlowTest {
         until(8000, "ready to arm") { f.box(1)?.canArm(f.safetyOn, f.uploading, f.testMode) == true }
         withContext(FireState.Ui) { f.arm(1) }
         until(3000, "armed") { f.box(1)?.token != null }
-        withContext(FireState.Ui) { f.setDryRun(false); assertTrue(f.simulated, "refused while armed") }
-        withContext(FireState.Ui) { f.disarm(1) }
-        until(3000, "safe") { f.box(1)?.token == null && !f.anyLive }
         withContext(FireState.Ui) {
-            f.setDryRun(false)
-            assertTrue(!f.simulated && f.boxes.isEmpty() && f.link == com.gus.pyroigniter.desktop.fire.LinkStatus.OFF)
+            // A real PyroLink's late "port closed" (it was swapped out for the dry run) must not
+            // knock out the pretend link: that left End dry run doing nothing.
+            f.onTransportClosed(object : com.gus.pyroigniter.desktop.fire.Transport {
+                override fun write(line: String) = true; override fun close() {} }, "late close")
+            assertTrue(f.simulated && f.connected, "stale close ignored")
+            f.setDryRun(false)                                   // ends even while armed
+            assertTrue(!f.simulated && f.boxes.isEmpty() && f.link == com.gus.pyroigniter.desktop.fire.LinkStatus.OFF && !f.anyLive)
             f.setDryRun(true); assertTrue(f.simulated)          // and back on again
-            f.shutdown()
         }
+        until(3000, "boxes again") { f.connected && f.boxes.count { it.fresh() } == 2 }
+        withContext(FireState.Ui) { f.setDryRun(false); assertTrue(!f.simulated); f.shutdown() }
     }
 
     private fun longShow() = Show(name = "Long", rig = RigSettings(boxes = 2, autoChannels = false), effects = listOf(

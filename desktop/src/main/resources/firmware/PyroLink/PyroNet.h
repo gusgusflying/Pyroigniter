@@ -127,10 +127,15 @@ static bool pnAddPeer(const uint8_t* mac) {
 }
 
 // Radio up on the fixed channel. Works alongside BLE on the boxes (Wi-Fi/BLE coexistence).
-static bool pnBegin() {
+// sharesWithBle: the boxes also run Bluetooth for the phone. Espressif's coexistence
+// scheduler needs Wi-Fi modem sleep on for that; with power save forced off, a busy
+// ESP-NOW link (a PyroLink plugged in) starves Bluetooth and phones drop or re-pair.
+// We never join an access point, so modem sleep adds no ESP-NOW receive delay here.
+static bool pnBegin(bool sharesWithBle = false) {
+  WiFi.persistent(false);                        // keep Wi-Fi settings out of flash (NVS also holds the Bluetooth pairings)
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
-  esp_wifi_set_ps(WIFI_PS_NONE);                 // no power save: lowest latency
+  esp_wifi_set_ps(sharesWithBle ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
   if (PN_LONG_RANGE) esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR);
   esp_wifi_set_channel(PN_WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
   esp_wifi_set_max_tx_power(80);                 // 20 dBm
