@@ -1,7 +1,7 @@
 {
-  "version": "3.15",
-  "versionCode": 20,
-  "apk": "apk/PyroIgniter-v3.15.apk",
+  "version": "3.16",
+  "versionCode": 21,
+  "apk": "apk/PyroIgniter-v3.16.apk",
   "size": 7073832,
-  "notes": "PyroIgniter phone app 3.15\n\n- Start-up splash: the firework burst, then the name. Tap to skip.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "notes": "PyroIgniter phone app 3.16\n\n- Shows keep the igniter settings set in the desktop app (2.6) when you edit and save them on the phone.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

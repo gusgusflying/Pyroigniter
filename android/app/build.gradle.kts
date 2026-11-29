@@ -14,8 +14,8 @@ android {
         applicationId = "com.gus.pyroigniter"
         minSdk = 26
         targetSdk = 36           // Google Play: new apps and updates must target Android 16 from Aug 31 2026
-        versionCode = 20
-        versionName = "3.15"
+        versionCode = 21
+        versionName = "3.16"
         // GitHub repo ("owner/name") whose Releases hold the APKs. Can also be set in the app (⋮ → App updates).
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }
