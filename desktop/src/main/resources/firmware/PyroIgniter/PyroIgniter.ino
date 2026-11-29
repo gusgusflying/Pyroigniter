@@ -1,5 +1,5 @@
 /*
- * PyroIgniter — igniter box firmware v4.5 (Bluetooth + 2.4 GHz)
+ * PyroIgniter — igniter box firmware v4.6 (Bluetooth + 2.4 GHz)
  * -----------------------------------------------------------------------------
  * Same box as firmware v3 (8/16 channels, 74HC595 outputs, 74HC4067 continuity,
  * fuse guard, on-board show runner, Heltec OLED), now with TWO radio links that
@@ -117,7 +117,7 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 #endif
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.5.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.6.0"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -327,6 +327,9 @@ static void sendEvent(const char* evt, const char* key = nullptr, const char* va
 }
 
 static uint32_t firedMask = 0;
+// Channels picked in an app (SEL <mask>), shown on the screen only. Cleared on disarm / disconnect / after 2 min.
+static uint32_t selMask = 0, selAt = 0;
+static Src      selSrc = SRC_NONE;
 static void lcdNote(const char* prefix, const char* text);
 
 // buzzer (active buzzer: on/off; passive piezo: tones)
@@ -581,6 +584,7 @@ static void setState(State s) { state = s; stateSince = millis(); }
 
 static void disarm(const char* reason) {
   allOutputsOff();
+  selMask = 0;
   const bool wasLive = (state != State::SAFE);
   const bool wasShow = (state == State::COUNTDOWN || state == State::SHOW);
   setState(State::SAFE);
@@ -872,6 +876,13 @@ static void handleCommand(char* cmd, Src src) {
   if (strcmp(cmd, "TESTMODE 0") == 0) { setTestMode(false, "user"); sendStatus(); return; }
   // LOST: the PyroLink lost the desktop app. Only matters if the desktop owns us.
   if (strcmp(cmd, "LOST") == 0)   { if (state != State::SAFE && owner == src) disarm("disconnected"); return; }
+
+  // SEL <mask>: which channels the app has picked. Screen only, never affects firing (v4.6).
+  if (strncmp(cmd, "SEL ", 4) == 0) {
+    selMask = strtoul(cmd + 4, nullptr, 10) & ((NUM_CHANNELS >= 32) ? 0xFFFFFFFFUL : ((1UL << NUM_CHANNELS) - 1));
+    selAt = millis(); selSrc = src;
+    return;
+  }
 
   // While live, only the controller that armed us is listened to.
   if (state != State::SAFE && src != owner) {
@@ -1232,7 +1243,68 @@ static uint8_t  page = 0;
 static uint32_t lastDraw = 0;
 static bool     btnWasDown = false;
 static uint32_t btnChangedAt = 0;
+static uint32_t bootAnimAt = 0;
 constexpr uint32_t DRAW_INTERVAL_MS = 150;
+constexpr uint32_t BOOT_ANIM_MS     = 2400;
+constexpr uint32_t SEL_SHOW_MS      = 120000;
+
+// ---- 8x8 status icons ('#' = lit). Drawn only while the thing they stand for is true.
+static const char* const ICON_PHONE[8] = { "..####..", "..#..#..", "..#..#..", "..#..#..", "..#..#..", "..#..#..", "..####..", "........" };
+static const char* const ICON_KEY[8]   = { "........", ".##.....", "#..#####", "#..#.#.#", ".##.....", "........", "........", "........" };
+static const char* const ICON_SHOW[8]  = { "########", "#......#", "#.####.#", "#......#", "#.###..#", "#......#", "########", "........" };
+static const char* const ICON_SYNC[8]  = { "..####..", ".#....#.", "#...#..#", "#...#..#", "#..##..#", "#......#", ".#....#.", "..####.." };
+static const char* const ICON_TEST[8]  = { "..###...", "...#....", "...#....", "..#.#...", ".#...#..", "#.###.#.", "#######.", "........" };
+static const char* const ICON_WARN[8]  = { "...##...", "..#..#..", "..#..#..", ".#.##.#.", ".#.##.#.", "#......#", "#..##..#", "########" };
+static const char* const ICON_LORA[8]  = { ".#...#..", "#..#..#.", "#.###.#.", ".#.#.#..", "...#....", "...#....", "...#....", "..###..." };
+
+static void drawIcon(int x, int y, const char* const* rows) {
+  for (int r = 0; r < 8; r++) for (int c = 0; c < 8 && rows[r][c]; c++) if (rows[r][c] == '#') oled.drawPixel(x + c, y + r);
+}
+
+/** Signal bars (1..4) for the 2.4 GHz link to the PyroLink. */
+static void drawBars(int x, int y, int rssi) {
+  const int n = rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+  for (int i = 0; i < 4; i++) {
+    const int h = 2 + i * 2;
+    if (i < n) oled.drawBox(x + i * 2, y + 8 - h, 1, h); else oled.drawPixel(x + i * 2, y + 7);
+  }
+}
+
+// ---- boot animation: a shell climbs, bursts, then the name (non-blocking, first ~2.4 s)
+static void drawBootAnim(uint32_t t) {
+  const int cx = 64, cy = 22;
+  if (t < 650) {                                   // rocket climbing with a sparkly trail
+    const int y = 63 - (int)(t * (63 - cy) / 650);
+    oled.drawBox(cx - 1, y - 1, 2, 3);
+    for (int k = 1; k < 6; k++) if ((t / 40 + k) % 2) oled.drawPixel(cx + ((k * 7) % 3) - 1, y + 3 + k * 3);
+    return;
+  }
+  const uint32_t b = t - 650;
+  if (b < 1100) {                                  // the burst: 16 trails flying out, then sagging
+    const float r = 4 + b * 0.034f;
+    const float sag = b * b * 0.000006f;
+    for (int i = 0; i < 16; i++) {
+      const float a = i * 0.3927f;
+      const float x1 = cx + cosf(a) * r, y1 = cy + sinf(a) * r + sag;
+      const float x0 = cx + cosf(a) * r * 0.55f, y0 = cy + sinf(a) * r * 0.55f + sag * 0.5f;
+      if (b < 700) oled.drawLine((int)x0, (int)y0, (int)x1, (int)y1);
+      else if ((i + b / 60) % 3) oled.drawPixel((int)x1, (int)y1);   // twinkling out
+    }
+    if (b < 120) oled.drawDisc(cx, cy, 5 - b / 30);
+  }
+  if (t > 1450) {                                  // name slides up as the burst fades, then details
+    oled.setFont(u8g2_font_helvB14_tr);
+    const char* n = "PyroIgniter";
+    oled.drawStr((128 - oled.getStrWidth(n)) / 2, t > 1750 ? 30 : 30 + (int)(1750 - t) / 10, n);
+    if (t > 1700) {
+      oled.setFont(u8g2_font_6x10_tr);
+      char l[32]; snprintf(l, sizeof(l), "Box %u  fw %s", BOX_NUMBER, FW_RELEASE);
+      oled.drawStr((128 - oled.getStrWidth(l)) / 2, 46, l);
+      snprintf(l, sizeof(l), "BLE + 2.4G ch%d%s", PN_WIFI_CHANNEL, (PN_HAS_LORA && pnLoraOk) ? " + LoRa" : "");
+      oled.drawStr((128 - oled.getStrWidth(l)) / 2, 58, l);
+    }
+  }
+}
 
 static void displayBegin() {
   pinMode(Vext, OUTPUT);
@@ -1240,15 +1312,8 @@ static void displayBegin() {
   delay(50);
   oled.begin();
   oled.setBusClock(400000);
-  oled.clearBuffer();
-  oled.setFont(u8g2_font_helvB10_tr);
-  oled.drawStr(0, 14, "PyroIgniter");
-  oled.setFont(u8g2_font_6x10_tr);
-  oled.drawStr(0, 30, "Firmware " FW_RELEASE);
-  char l[28]; snprintf(l, sizeof(l), "Box %u  BLE + 2.4G ch%d", BOX_NUMBER, PN_WIFI_CHANNEL);
-  oled.drawStr(0, 42, l);
-  oled.drawStr(0, 58, "Starting up...");
-  oled.sendBuffer();
+  bootAnimAt = millis();
+  oled.clearBuffer(); drawBootAnim(0); oled.sendBuffer();
 }
 
 static const char* channelWord(int i) {
@@ -1258,32 +1323,79 @@ static const char* channelWord(int i) {
   return (contMask & (1UL << i)) ? "OK" : "open";
 }
 
-/** Battery icon + voltage + %, e.g. [|||]12.6V 92%. "BAT --" when it can't be measured (key out, no sense divider). */
-static void drawBattery(int x, int y) {
-  oled.setFont(u8g2_font_6x10_tr);
-  const bool blinkOff = batteryLow() && (millis() / 400) % 2;
-  oled.drawFrame(x, y, 16, 8); oled.drawBox(x + 16, y + 2, 2, 4);
-  if (batPct >= 0 && !blinkOff) { const int w = (batPct * 14 + 50) / 100; if (w > 0) oled.drawBox(x + 1, y + 1, w, 6); }
+static uint32_t showChMask() { uint32_t m = 0; for (int i = 0; i < showCount; i++) m |= 1UL << (show[i].ch - 1); return m; }
+static uint32_t selNow() { return (selMask && millis() - selAt < SEL_SHOW_MS) ? selMask : 0; }
+
+/** Top line: live status icons on the left, battery (icon, volts, %) always at the top right. */
+static void drawStatusBar() {
+  int x = 0;
+  if (bleConnected) { drawIcon(x, 1, ICON_PHONE); x += 9; }
+  if (linked) { drawBars(x, 1, linkRssi); x += 9; }
+  else if (loraAlive()) { drawIcon(x, 1, ICON_LORA); x += 9; }
+  if (keyOn) { drawIcon(x, 1, ICON_KEY); x += 9; }
+  if (showLoaded) { drawIcon(x, 1, ICON_SHOW); x += 9; }
+  if ((state == State::COUNTDOWN || state == State::SHOW) && synced && millis() - lastBeaconAt < 1500) { drawIcon(x, 1, ICON_SYNC); x += 9; }
+  if (testMode) { drawIcon(x, 1, ICON_TEST); x += 9; }
+  if (pfStuck || (batteryLow() && (millis() / 500) % 2)) { drawIcon(x, 1, ICON_WARN); x += 9; }
+
+  oled.setFont(u8g2_font_5x7_tr);
   char t[16];
-  if (vBat < 0) snprintf(t, sizeof(t), "BAT --");
-  else snprintf(t, sizeof(t), "%.1fV %d%%", vBat, batPct);
-  oled.drawStr(x + 21, y + 8, t);
+  if (vBat < 0) snprintf(t, sizeof(t), "--.-V");
+  else if (batPct >= 0) snprintf(t, sizeof(t), "%.1fV %d%%", vBat, batPct);
+  else snprintf(t, sizeof(t), "%.1fV", vBat);
+  const int tw = oled.getStrWidth(t);
+  const int bx = 128 - tw - 16;
+  const bool blinkOff = batteryLow() && (millis() / 400) % 2;
+  oled.drawFrame(bx, 1, 12, 7); oled.drawBox(bx + 12, 3, 1, 3);
+  if (batPct >= 0 && !blinkOff) { const int w = (batPct * 10 + 50) / 100; if (w > 0) oled.drawBox(bx + 1, 2, w, 5); }
+  oled.drawStr(128 - tw, 8, t);
+  oled.drawHLine(0, 10, 128);
 }
 
-static void drawHeader(const char* title, bool live) {
-  if (batteryLow() && !live && (millis() / 1000) % 3 == 0) title = "LOW BAT";
-  const bool blink = (millis() / 300) % 2;
-  if (live && blink) { oled.drawBox(0, 0, 128, 13); oled.setDrawColor(0); }
+/** One row of channel boxes. Only the channels in [show] are drawn; [ring] gets a bracket (picked in an app). */
+static void drawChannels(uint32_t showMaskCh, uint32_t ring, int y) {
+  const int cols = NUM_CHANNELS < 8 ? NUM_CHANNELS : 8;
+  const int rows = (NUM_CHANNELS + 7) / 8;
+  const int w = 15, h = rows == 1 ? 11 : 5;
   oled.setFont(u8g2_font_6x10_tr);
-  char l[10]; snprintf(l, sizeof(l), "BOX %u", BOX_NUMBER);
-  oled.drawStr(2, 10, l);
-  oled.drawStr(128 - 2 - oled.getStrWidth(title), 10, title);
+  for (int i = 0; i < NUM_CHANNELS; i++) {
+    const uint32_t bit = 1UL << i;
+    if (!(showMaskCh & bit)) continue;
+    const int x = (i % cols) * (w + 1), yy = y + (i / cols) * (h + 1);
+    char n[3]; snprintf(n, sizeof(n), "%d", i + 1);
+    if (firedMask & bit) {
+      oled.drawFrame(x, yy, w, h); oled.drawLine(x, yy, x + w - 1, yy + h - 1); oled.drawLine(x, yy + h - 1, x + w - 1, yy);
+    } else if ((outMask & bit) && (millis() / 80) % 2) {
+      oled.drawBox(x, yy, w, h);                                   // pulsing right now
+    } else if (contMask & bit) {
+      oled.drawBox(x, yy, w, h);
+      if (rows == 1) { oled.setDrawColor(0); oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, yy + 9, n); oled.setDrawColor(1); }
+    } else {
+      oled.drawFrame(x, yy, w, h);
+      if (rows == 1) oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, yy + 9, n);
+    }
+    if (ring & bit) { oled.drawHLine(x, yy - 2, w); oled.drawHLine(x, yy + h + 1, w); }
+  }
+}
+
+/** Big centred word, optionally on a blinking black-on-white bar (live states). */
+static void drawBigState(const char* word, bool live) {
+  oled.setFont(u8g2_font_helvB12_tr);
+  const int w = oled.getStrWidth(word);
+  if (live && (millis() / 300) % 2) { oled.drawBox(0, 13, 128, 17); oled.setDrawColor(0); }
+  oled.drawStr((128 - w) / 2, 27, word);
   oled.setDrawColor(1);
-  if (!live) oled.drawHLine(0, 13, 128);
+}
+
+static void drawBottom(const char* fallback) {
+  oled.setFont(u8g2_font_6x10_tr);
+  if (lcdMsg[0] && millis() - lcdMsgAt < 8000) oled.drawStr(0, 63, lcdMsg);
+  else oled.drawStr(0, 63, fallback);
 }
 
 static void drawShowClock() {
-  const long t = (long)(millis() - showT0);
+  drawStatusBar();
+  const long t = (long)(int32_t)(millis() - showT0);
   char big[16];
   if (t < 0) {
     const long s = (-t + 999) / 1000;
@@ -1291,82 +1403,63 @@ static void drawShowClock() {
     else         snprintf(big, sizeof(big), "T-%ld", s);
   }
   else snprintf(big, sizeof(big), "T+%ld.%ld", t / 1000, (t % 1000) / 100);
-  drawHeader(state == State::COUNTDOWN ? "COUNTDOWN" : "SHOW", true);
-  oled.setFont(u8g2_font_logisoso22_tr);
-  oled.drawStr((128 - oled.getStrWidth(big)) / 2, 42, big);
-  oled.setFont(u8g2_font_6x10_tr);
+  oled.setFont(u8g2_font_logisoso18_tr);
+  oled.drawStr((128 - oled.getStrWidth(big)) / 2, 32, big);
+  drawChannels(showChMask(), showNext < showCount ? 1UL << (show[showNext].ch - 1) : 0, 39);
   char line[32];
   if (pendingMask)
-    snprintf(line, sizeof(line), "Fuse guard: %d queued", __builtin_popcount(pendingMask));
-  else if (owner != SRC_NET)
-    snprintf(line, sizeof(line), "Cue %u/%u  next CH%u", showNext, showCount,
-             showNext < showCount ? show[showNext].ch : 0);
-  else if (!masterRunning || millis() - lastBeaconAt > 500)
-    snprintf(line, sizeof(line), "Cue %u/%u  OWN CLOCK", showNext, showCount);
+    snprintf(line, sizeof(line), "Fuse guard: %d waiting", __builtin_popcount(pendingMask));
+  else if (synced && millis() - lastBeaconAt < 1500)
+    snprintf(line, sizeof(line), "Cue %u/%u  sync %+ldms", showNext, showCount, (long)lastSyncErr);
   else
-    snprintf(line, sizeof(line), "Cue %u/%u sync %+ldms", showNext, showCount, (long)lastSyncErr);
-  oled.drawStr(0, 60, line);
+    snprintf(line, sizeof(line), "Cue %u/%u  next CH%u", showNext, showCount, showNext < showCount ? show[showNext].ch : 0);
+  oled.setFont(u8g2_font_6x10_tr);
+  oled.drawStr(0, 63, line);
 }
 
 static void drawStatusPage() {
-  char line[32];
+  drawStatusBar();
+  char line[32], word[24];
+  const uint32_t all = NUM_CHANNELS >= 32 ? 0xFFFFFFFFUL : ((1UL << NUM_CHANNELS) - 1);
+  const uint32_t sel = selNow();
   if (state == State::ARMED) {
     uint32_t idle = millis() - lastActivity;
     uint32_t left = idle < ARM_IDLE_TIMEOUT_MS ? (ARM_IDLE_TIMEOUT_MS - idle + 999) / 1000 : 0;
-    snprintf(line, sizeof(line), testMode ? "TEST ARMED %lus" : "ARMED %lus", (unsigned long)left);
-    drawHeader(line, true);
+    drawBigState(testMode ? "TEST ARMED" : "ARMED", true);
+    snprintf(line, sizeof(line), "by %s  off in %lus", srcName(owner), (unsigned long)left);
+    oled.setFont(u8g2_font_6x10_tr);
+    oled.drawStr((128 - oled.getStrWidth(line)) / 2, 38, line);
+    drawChannels(all, sel, 41);                    // armed: every channel, picked ones bracketed
   } else {
-    drawHeader(chkActive ? "KEY CHECK" : testMode ? "SAFE  TEST" : "SAFE", false);
+    if (chkActive) snprintf(word, sizeof(word), "CHECK CH%d", chkIdx + 1);
+    else snprintf(word, sizeof(word), testMode ? "SAFE  TEST" : "SAFE");
+    drawBigState(word, false);
+    oled.setFont(u8g2_font_6x10_tr);
+    if (!keyOn) snprintf(line, sizeof(line), "Key OUT");
+    else snprintf(line, sizeof(line), "Key IN  %d/%d connected", __builtin_popcount(contMask & all), NUM_CHANNELS);
+    oled.drawStr((128 - oled.getStrWidth(line)) / 2, 38, line);
+    if (sel) drawChannels(sel, 0, 41);             // safe: only what's been picked in an app
   }
-  oled.setFont(u8g2_font_6x10_tr);
-  if (linked)           snprintf(line, sizeof(line), "%s  PC %d dBm", bleConnected ? "Phone" : "-----", linkRssi);
-  else if (loraAlive()) snprintf(line, sizeof(line), "%s  PC LoRa %d", bleConnected ? "Phone" : "-----", loraRssi);
-  else                  snprintf(line, sizeof(line), "%s  PC --", bleConnected ? "Phone" : "-----");
-  oled.drawStr(0, 25, line);
-  snprintf(line, sizeof(line), "Key %s", keyOn ? "IN" : "OUT");
-  oled.drawStr(0, 36, line);
-  drawBattery(44, 29);
-
-  const int w = 15, y = 39;
-  for (int i = 0; i < NUM_CHANNELS; i++) {
-    const int x = i * (w + 1);
-    char n[3]; snprintf(n, sizeof(n), "%d", i + 1);
-    if (firedMask & (1UL << i)) {
-      oled.drawFrame(x, y, w, 12);
-      oled.drawLine(x, y, x + w - 1, y + 11);
-      oled.drawLine(x, y + 11, x + w - 1, y);
-    } else if (contMask & (1UL << i)) {
-      oled.drawBox(x, y, w, 12);
-      oled.setDrawColor(0);
-      oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, y + 10, n);
-      oled.setDrawColor(1);
-    } else {
-      oled.drawFrame(x, y, w, 12);
-      oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, y + 10, n);
-    }
-  }
-
-  if (lcdMsg[0] && millis() - lcdMsgAt < 8000) {
-    oled.drawStr(0, 63, lcdMsg);
-  } else if (showLoaded) {
+  char tail[32];
+  if (showLoaded) {
     uint32_t d = showDurationMs() / 1000;
-    snprintf(line, sizeof(line), "Show: %u cues %lu:%02lu", showCount,
-             (unsigned long)(d / 60), (unsigned long)(d % 60));
-    oled.drawStr(0, 63, line);
-  } else {
-    oled.drawStr(0, 63, "No show loaded");
-  }
+    snprintf(tail, sizeof(tail), "BOX %u   %u cues  %lu:%02lu", BOX_NUMBER, showCount, (unsigned long)(d / 60), (unsigned long)(d % 60));
+  } else snprintf(tail, sizeof(tail), "BOX %u", BOX_NUMBER);
+  drawBottom(tail);
 }
 
+/** PRG button: every channel's state in words. */
 static void drawChannelPage() {
-  drawHeader(state == State::ARMED ? "ARMED" : "CHANNELS", state == State::ARMED);
+  drawStatusBar();
   oled.setFont(u8g2_font_6x10_tr);
   char line[24];
-  for (int i = 0; i < NUM_CHANNELS; i++) {
+  const int n = NUM_CHANNELS > 8 ? 8 : NUM_CHANNELS;
+  for (int i = 0; i < n; i++) {
     const int col = i / 4, row = i % 4;
     snprintf(line, sizeof(line), "CH%d %s", i + 1, channelWord(i));
-    oled.drawStr(col * 66, 26 + row * 12, line);
+    oled.drawStr(col * 66, 22 + row * 11, line);
   }
+  oled.drawStr(0, 63, "PRG: back");
 }
 
 static void displayUpdate() {
@@ -1376,14 +1469,16 @@ static void displayUpdate() {
     btnWasDown = down; btnChangedAt = now;
     if (down) { page = (page + 1) % 2; lastDraw = 0; }
   }
-  if (now - lastDraw < DRAW_INTERVAL_MS) return;
+  const bool anim = now - bootAnimAt < BOOT_ANIM_MS && state == State::SAFE;
+  if (now - lastDraw < (anim ? 30 : DRAW_INTERVAL_MS)) return;
   if (state == State::SHOW && showNext < showCount) {
     const long untilCue = (long)show[showNext].ms - (long)(now - showT0);
-    if (untilCue >= 0 && untilCue < 60) return;
+    if (untilCue >= 0 && untilCue < 60) return;   // never hold the I2C bus right before a cue
   }
   lastDraw = now;
   oled.clearBuffer();
-  if (state == State::COUNTDOWN || state == State::SHOW) drawShowClock();
+  if (anim) drawBootAnim(now - bootAnimAt);
+  else if (state == State::COUNTDOWN || state == State::SHOW) drawShowClock();
   else if (page == 1) drawChannelPage();
   else drawStatusPage();
   oled.sendBuffer();
@@ -1486,6 +1581,7 @@ void loop() {
 
   if (bleJustDisconnect) {
     bleJustDisconnect = false;
+    if (selSrc == SRC_BLE) selMask = 0;
     if (state != State::SAFE && owner == SRC_BLE) disarm("disconnected");
     delay(50);
     BLEDevice::startAdvertising();

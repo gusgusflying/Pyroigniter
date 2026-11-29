@@ -213,6 +213,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { st -> st.copy(boxes = st.boxes.map { it.copy(statusFresh = isFresh(it, now)) }) }
                 }
                 serviceConductor()
+                serviceSelection()
                 delay(250)
             }
         }
@@ -417,7 +418,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         val s = _ui.value
         if (s.anyShowActive) { _toasts.tryEmit("Stop the show first"); return }
         val n = boxes.coerceIn(1, 4)
-        _ui.update { it.copy(safetyOn = true, run = null, cdSelection = emptySet(), dryRunBoxes = n) }
+        _ui.update { it.copy(safetyOn = true, run = null, cdSelection = emptySet(), dryRunBoxes = n, log = emptyList()) }   // fresh log both ways
         if (on) {
             ble.stopScan()
             val real = s.boxes.filterNot { sim.has(it.address) }
@@ -895,6 +896,27 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         conductor.setTargets(boxes, s.run?.addresses.orEmpty())
         val c = conductor.ui.value
         if (c.running && s.run == null && c.music != MusicState.PLAYING) conductor.stopRun()
+    }
+
+    // ---------------------------------------------------------------- box screens (firmware 4.6+)
+    private val selSent = mutableMapOf<String, Pair<Long, Long>>()     // address -> (mask, sent at)
+
+    /** Shows the channels picked here (single channel, countdown fire) on each box's screen. */
+    private fun serviceSelection() {
+        val s = _ui.value
+        val now = SystemClock.elapsedRealtime()
+        selSent.keys.retainAll(s.connectedBoxes.map { it.address }.toSet())
+        for (b in s.connectedBoxes) {
+            if (!(sim.has(b.address) || releaseAtLeast(b.release, "4.6.0"))) continue
+            var mask = 0L
+            s.singleChannel[b.address]?.let { mask = mask or (1L shl (it - 1)) }
+            s.cdSelection.filter { it.box == b.boxNo }.forEach { mask = mask or (1L shl (it.ch - 1)) }
+            val last = selSent[b.address]
+            if (last?.first == mask && (mask == 0L || now - last.second < 60_000)) continue
+            if (last == null && mask == 0L) { selSent[b.address] = 0L to now; continue }
+            selSent[b.address] = mask to now
+            viewModelScope.launch { send(b.address, "SEL $mask") }
+        }
     }
 
     /** Stop button for music still playing after the last cue. */

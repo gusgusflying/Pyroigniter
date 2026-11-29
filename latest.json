@@ -1,7 +1,7 @@
 {
-  "version": "3.12",
-  "versionCode": 17,
-  "apk": "apk/PyroIgniter-v3.12.apk",
+  "version": "3.13",
+  "versionCode": 18,
+  "apk": "apk/PyroIgniter-v3.13.apk",
   "size": 7057452,
-  "notes": "PyroIgniter phone app 3.12\n\n- Now targets Android 16 (needed for Google Play). No change to how the app works.\n- 3.11: advanced mode (music-synced shows with Bluetooth timing sync; needs box firmware 4.5).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "notes": "PyroIgniter phone app 3.13\n\n- Dry run: the menu switch now turns it off with one tap, and the log starts fresh each time.\n- The channel you pick (single channel or countdown fire) shows on the box's own screen (box firmware 4.6).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

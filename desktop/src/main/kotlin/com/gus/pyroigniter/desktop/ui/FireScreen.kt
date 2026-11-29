@@ -89,7 +89,7 @@ fun FireBar(state: AppState) {
         }
         Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(dot))
         Text(text, color = Color.White, fontSize = 13.sp)
-        if (f.simulated) Badge("DRY RUN", Amber)
+        if (f.simulated) Box(Modifier.clickable { f.openPanel(PanelTab.SETTINGS); state.settingsSection = SettingsSection.TESTING }) { Badge("DRY RUN", Amber) }
         if (f.testMode) Badge("🧪 NO-MATCH TEST", TestPurple)
         if (f.loraUsable && f.loraMode != LoraMode.OFF) Badge(if (f.loraMode == LoraMode.AUTO) "LoRa BACKUP" else "LoRa ONLY", Accent)
         f.boxesOnLora.takeIf { it.isNotEmpty() && f.loraMode == LoraMode.AUTO }?.let { l ->
@@ -272,7 +272,10 @@ private fun FireTab(state: AppState) {
             SafetyPanel(f)
             if (f.testMode) TestModeBanner(state)
             if (f.simulated) Panel {
-                Text("DRY RUN: simulated boxes, nothing real is connected. Turn it off in Settings → Testing / dry run.", color = Amber, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("DRY RUN: pretend boxes, nothing real is connected.", color = Amber, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = { f.setDryRun(false) }, enabled = !f.anyLive && f.run == null) { Text("End dry run") }
+                }
             }
             if (f.boxes.isEmpty() && f.connected) Panel {
                 Text("No boxes heard yet. Power them on (firmware v4, same network key and Wi-Fi channel as the PyroLink).", color = Muted, fontSize = 13.sp)
@@ -532,7 +535,7 @@ internal fun DryRunPanel(state: AppState) {
     val f = state.fire
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Switch(checked = f.simulated, onCheckedChange = { on -> if (on) f.connectSimulator(2) else f.disconnect() },
+            Switch(checked = f.simulated, onCheckedChange = { on -> f.setDryRun(on) },
                    enabled = !f.anyLive && f.run == null, colors = SwitchDefaults.colors(checkedTrackColor = Amber))
             Text("Dry run (2 simulated boxes)", color = if (f.simulated) Amber else Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                  modifier = Modifier.weight(1f))

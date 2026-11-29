@@ -1,5 +1,9 @@
 # PyroIgniter desktop v2.4: plan, fire, and play shows to music
 
+> **v2.4.6:**
+> - **Firmware:** carries box firmware **4.6.0** and PyroLink **1.4.0** (new screens with start-up animations and status icons). Channels picked in the firing overlay also light up on that box's screen.
+> - **Dry run fix:** the switch now really turns it off, and the log starts fresh each time it goes on or off. There's also an **End dry run** button on the Fire tab, and the DRY RUN badge opens the setting.
+>
 > **v2.4.5:** carries box firmware **4.5.0** (Bluetooth clock sync for the phone app's advanced mode; slightly finer clock slewing for PyroLink shows too).
 >
 > **v2.4.4:** **Send to phone** without a PyroLink. The show goes into a box over USB, and the phone app imports it over Bluetooth the next time it connects to that box (box firmware 4.4).

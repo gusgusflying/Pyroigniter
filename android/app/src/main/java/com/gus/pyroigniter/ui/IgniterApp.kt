@@ -178,7 +178,9 @@ private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter
                 )
                 DropdownMenuItem(
                     text = { Text("Dry run mode") },
-                    trailingIcon = { Switch(checked = ui.dryRun, onCheckedChange = null) },
+                    // On: opens the setup dialog (how many pretend boxes). Off: one tap, straight away.
+                    trailingIcon = { Switch(checked = ui.dryRun, enabled = !ui.anyShowActive,
+                                            onCheckedChange = { on -> menu = false; if (on) dryDialog = true else vm.setDryRun(false) }) },
                     enabled = !ui.anyShowActive,
                     onClick = { menu = false; dryDialog = true },
                 )

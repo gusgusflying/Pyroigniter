@@ -1,4 +1,4 @@
-# PyroIgniter: Android app v3.12
+# PyroIgniter: Android app v3.13
 
 A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (firmware v3). It has four tabs:
 
@@ -12,6 +12,10 @@ A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (
 While anything is counting down or running, a banner with the clock and **ABORT ALL** is pinned above every tab.
 
 You can build and plan shows with no board connected.
+
+## v3.13
+- **Dry run:** the ⋮ menu switch turns it off with one tap (turning it on still asks how many pretend boxes), and the log starts fresh each time it goes on or off.
+- **Box screens:** the channel picked for single-channel firing, or the countdown-fire selection, shows on that box's screen (box firmware 4.6+).
 
 ## Two builds: GitHub and Google Play (v3.12)
 The same code makes two apps:

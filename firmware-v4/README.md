@@ -1,5 +1,11 @@
-# PyroIgniter box firmware v4.5: Bluetooth + 2.4 GHz (+ LoRa backup)
+# PyroIgniter box firmware v4.6: Bluetooth + 2.4 GHz (+ LoRa backup)
 
+> **v4.6 adds:** a new screen (Heltec boxes). There's a start-up animation, then the screen shows:
+> - a status-icon bar, with the battery always at the top right;
+> - a big state word;
+> - channels only while the box is armed or a channel has been picked in an app;
+> - a cleaner countdown/show page.
+>
 > **v4.5 adds:** Bluetooth clock sync for the phone app's **advanced mode** (music-synced shows and timing checks without a PyroLink).
 >
 > **v4.4 adds:** a **show mailbox**. The desktop app can leave one show in the box over USB, and the phone app picks it up over Bluetooth, so the phone + one box setup can use desktop-planned shows with no PyroLink and no network.
@@ -16,6 +22,31 @@ The v3 box with a second radio link. The hardware and wiring are **unchanged fro
 | 2.4 GHz ESP-NOW | **Desktop app** | Through a **PyroLink** USB radio (`firmware-link/`) |
 
 Both links carry the **same v3 text protocol**, so the phone and desktop see the same box.
+
+## The screen (v4.6, Heltec boxes)
+- **Start-up:** a shell climbs and bursts, then "PyroIgniter" with the box number, firmware and radios. It takes about 2.4 s. The box is safe and refuses to arm the whole time anyway (3 s boot hold-off).
+- **Top line:** status icons on the left, each shown only while it's true:
+  - phone connected;
+  - PyroLink signal bars, or the LoRa antenna when it's on the LoRa backup;
+  - arm key in;
+  - show loaded;
+  - clock in sync (countdown/show);
+  - no-match test mode;
+  - ⚠ for a low battery or a fired channel that kept continuity.
+
+  The **battery** is always top right: icon, volts and %.
+- **Middle:** a big state word:
+  - **SAFE**, with "Key OUT" or "Key IN · 7/8 connected" under it;
+  - **CHECK CH3** during the key-on check;
+  - **ARMED**, blinking, with who armed it and the auto-disarm countdown.
+- **Channels** appear only when they matter:
+  - **armed:** all channels (filled = continuity, X = fired), with the ones picked in an app bracketed;
+  - **safe:** only the channels picked in an app (single-channel or countdown-fire selection, or the desktop's firing overlay);
+  - **countdown/show:** a big T-/T+ clock, the show's channels (X = fired, bracket = next), and "Cue 3/12 · sync +2 ms".
+- **Bottom:** box number and the loaded show, or the latest message for 8 s.
+- **PRG button:** every channel in words (OK / open / FIRED / FIRED?); press again to go back.
+- **`SEL <mask>`** (new command, any link) tells the box which channels are picked. It's for the screen only and can never fire anything. It clears on disarm, on the phone disconnecting, or after 2 minutes without a refresh.
+- **Preview without hardware:** `scripts/oled/build.sh` (repo) renders the real display code to PNGs on a PC.
 
 ## Phone advanced mode: Bluetooth clock sync (v4.5)
 This is what the PyroLink's clock beacons do, done by the phone over Bluetooth:

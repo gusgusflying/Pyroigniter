@@ -285,6 +285,7 @@ class FireState(val voice: Announcer = Announcer()) {
                 }
                 // recompose freshness-dependent views
                 if (boxes.any { it.online && !it.fresh() && it.statusAt > 0 }) boxes = boxes.toList()
+                syncSelection()
             }
         }
         // Like the phone: while any box sits ARMED (not in a countdown/show), siren + "Channels armed" every ~4.5 s.
@@ -297,6 +298,23 @@ class FireState(val voice: Announcer = Announcer()) {
                     if (stillArmedIdle()) voice.say("Channels armed", interrupt = false)
                 }
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- box screens (firmware 4.6+)
+    private val selSent = HashMap<Int, Pair<Long, Long>>()     // box -> (mask, sent at)
+
+    /** Shows the channels picked in the firing overlay on each box's own screen (display only). */
+    private fun syncSelection() {
+        if (!connected) { selSent.clear(); return }
+        val now = System.currentTimeMillis()
+        for (b in boxes.filter { it.online && com.gus.pyroigniter.desktop.firmware.Release.compare(it.release, "4.6.0") >= 0 }) {
+            val mask = fireTargets.filter { it.first == b.no }.fold(0L) { m, (_, ch) -> m or (1L shl (ch - 1)) }
+            val last = selSent[b.no]
+            if (last?.first == mask && (mask == 0L || now - last.second < 60_000)) continue
+            if (last == null && mask == 0L) { selSent[b.no] = 0L to now; continue }
+            selSent[b.no] = mask to now
+            scope.launch { send(b.no, "SEL $mask") }
         }
     }
 
@@ -326,6 +344,7 @@ class FireState(val voice: Announcer = Announcer()) {
     /** Dry run: a simulated PyroLink with [n] boxes. Nothing real is touched. */
     fun connectSimulator(n: Int = 2) {
         disconnect()
+        log = emptyList()                         // a dry run starts with a clean log (and ends with one)
         simOutOfRange = emptySet()
         simNoMatches = emptySet()
         simStayClosed = emptySet()
@@ -347,11 +366,28 @@ class FireState(val voice: Announcer = Announcer()) {
 
     fun disconnect() {
         val t = transport ?: return
+        val wasSim = simulated
         if (anyLive) { t.write("ABORT") }
         heartbeatJob?.cancel(); heartbeatJob = null
         transport = null
         t.close()
-        markLinkDown("Disconnected")
+        markLinkDown(if (wasSim) "Dry run off" else "Disconnected")
+        if (wasSim) { endDryRun(); log = emptyList(); log("Dry run off: the log starts fresh") }
+    }
+
+    /** Leaving a dry run: forget the pretend boxes and their settings, so nothing of it lingers. */
+    private fun endDryRun() {
+        simulated = false
+        boxes = emptyList()
+        simOutOfRange = emptySet(); simNoMatches = emptySet(); simStayClosed = emptySet()
+        if (testMode) testMode = false
+    }
+
+    /** Settings / Fire tab: dry run on (2 pretend boxes) or off. */
+    fun setDryRun(on: Boolean) {
+        if (on == simulated) return
+        if (anyLive || run != null) { say("Disarm everything first"); return }
+        if (on) connectSimulator(2) else disconnect()
     }
 
     private fun onTransportClosed(why: String?) {

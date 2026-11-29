@@ -134,7 +134,7 @@ class Simulator(private val scope: CoroutineScope) {
             emit("""{"t":"status","state":"$state","key":1,"vbat":12.70,"ch":$CHANNELS,"cont":$contMask,""" +
                  """"loaded":${if (showLoaded) 1 else 0},"showN":${show.size},"showDur":$dur,"showMs":$showMs,""" +
                  """"next":$showNext,"armLeftMs":$armLeft,"q":${Integer.bitCount(pendingMask)},"fw":3,"bat":12.70}""")
-            if (++statusCount % 6 == 1) emit("""{"t":"info","dev":"box","ver":"4.5.0","fw":4,"ch":$CHANNELS,"bp":98,"bt":"sla","bs":1}""")
+            if (++statusCount % 6 == 1) emit("""{"t":"info","dev":"box","ver":"4.6.0","fw":4,"ch":$CHANNELS,"bp":98,"bt":"sla","bs":1}""")
         }
         private var statusCount = 0
 
@@ -195,6 +195,7 @@ class Simulator(private val scope: CoroutineScope) {
             val p = cmd.split(" ")
             when {
                 cmd == "PING" -> {}
+                p[0] == "SEL" -> {}                            // screen only (the pretend boxes have none)
                 p[0] == "PROBE" && p.size == 2 -> {
                     val running = state == "COUNTDOWN" || state == "SHOW"
                     val c = if (running) localUs() - showT0 * 1000 else 0L

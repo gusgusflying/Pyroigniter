@@ -1,5 +1,10 @@
-# PyroLink v1.3: USB radio for the desktop app
+# PyroLink v1.4: USB radio for the desktop app
 
+> **v1.4 adds:** a new screen (Heltec). There's a start-up animation (burst, then "PyroLink", firmware, Wi-Fi channel and "PRG = ABORT ALL"). Then:
+> - **Status line:** icons for PC connected, LoRa (steady = LoRa only, blinking = auto backup) and show clock running, with the box count and Wi-Fi channel on the right.
+> - **Middle:** a big READY / NO PC, or the show clock during a run.
+> - **Boxes:** each one with signal bars, or the LoRa antenna and RSSI.
+>
 > **v1.3 adds:** relays the boxes' battery reading over LoRa (box 4.3), and still accepts the shorter LoRa replies from older boxes.
 
 > **v1.2 adds:** per-box LoRa capability (a box that reports no LoRa radio is never moved to LoRa or polled on it), relaying of the boxes' post-fire check over LoRa, its own release/board in the link report for the firmware updater, and `PyroConfig.h` support.

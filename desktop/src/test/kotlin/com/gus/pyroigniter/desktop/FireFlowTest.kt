@@ -211,6 +211,24 @@ class FireFlowTest {
         withContext(FireState.Ui) { f.shutdown() }
     }
 
+    @Test fun dryRunTurnsOffCleanly() = runBlocking {
+        val f = withContext(FireState.Ui) { FireState().also { it.setSounds(false, announce = false); it.setDryRun(true) } }
+        until(3000, "boxes") { f.simulated && f.connected && f.boxes.count { it.fresh() } == 2 }
+        withContext(FireState.Ui) { f.setSafety(false) }
+        until(8000, "ready to arm") { f.box(1)?.canArm(f.safetyOn, f.uploading, f.testMode) == true }
+        withContext(FireState.Ui) { f.arm(1) }
+        until(3000, "armed") { f.box(1)?.token != null }
+        withContext(FireState.Ui) { f.setDryRun(false); assertTrue(f.simulated, "refused while armed") }
+        withContext(FireState.Ui) { f.disarm(1) }
+        until(3000, "safe") { f.box(1)?.token == null && !f.anyLive }
+        withContext(FireState.Ui) {
+            f.setDryRun(false)
+            assertTrue(!f.simulated && f.boxes.isEmpty() && f.link == com.gus.pyroigniter.desktop.fire.LinkStatus.OFF)
+            f.setDryRun(true); assertTrue(f.simulated)          // and back on again
+            f.shutdown()
+        }
+    }
+
     private fun longShow() = Show(name = "Long", rig = RigSettings(boxes = 2, autoChannels = false), effects = listOf(
         Effect(name = "A", box = 1, channel = 1, effectTimeS = 0.5, builtInDelayS = 0.0),
         Effect(name = "B", box = 1, channel = 2, effectTimeS = 1.0, builtInDelayS = 0.0),

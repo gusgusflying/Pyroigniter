@@ -1,5 +1,5 @@
 /*
- * PyroLink — USB radio for the PyroIgniter desktop app, firmware v1.3
+ * PyroLink — USB radio for the PyroIgniter desktop app, firmware v1.4
  * -----------------------------------------------------------------------------
  * Plug this ESP32 into the PC with a USB cable. The desktop app talks to it over
  * the serial port; it talks to every PyroIgniter v4 box over 2.4 GHz ESP-NOW and,
@@ -55,7 +55,7 @@ constexpr int PIN_LED      = 2;
 #endif
 
 constexpr int      FW_VERSION       = 1;      // protocol generation
-#define FW_RELEASE "1.3.0"                     // this build (the desktop updater compares it)
+#define FW_RELEASE "1.4.0"                     // this build (the desktop updater compares it)
 constexpr uint32_t SERIAL_BAUD      = 460800;
 constexpr int      MAX_BOXES        = 16;     // box numbers 1..16
 constexpr uint32_t HOST_TIMEOUT_MS  = 3000;
@@ -628,46 +628,134 @@ static void serviceBoxes() {
 #include <U8g2lib.h>
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, RST_OLED, SCL_OLED, SDA_OLED);
 static uint32_t lastDraw = 0;
+static uint32_t bootAnimAt = 0;
+constexpr uint32_t BOOT_ANIM_MS = 2400;
+
+// ---- 8x8 status icons ('#' = lit), shown only while true
+static const char* const ICON_PC[8]    = { "########", "#......#", "#......#", "#......#", "########", "...##...", "..####..", "........" };
+static const char* const ICON_LORA[8]  = { ".#...#..", "#..#..#.", "#.###.#.", ".#.#.#..", "...#....", "...#....", "...#....", "..###..." };
+static const char* const ICON_SYNC[8]  = { "..####..", ".#....#.", "#...#..#", "#...#..#", "#..##..#", "#......#", ".#....#.", "..####.." };
+static const char* const ICON_BOX[8]   = { "........", "########", "#......#", "#.#..#.#", "#......#", "#......#", "########", "........" };
+
+static void drawIcon(int x, int y, const char* const* rows) {
+  for (int r = 0; r < 8; r++) for (int c = 0; c < 8 && rows[r][c]; c++) if (rows[r][c] == '#') oled.drawPixel(x + c, y + r);
+}
+
+static void drawBars(int x, int y, int rssi) {
+  const int n = rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+  for (int i = 0; i < 4; i++) {
+    const int h = 2 + i * 2;
+    if (i < n) oled.drawBox(x + i * 2, y + 8 - h, 1, h); else oled.drawPixel(x + i * 2, y + 7);
+  }
+}
+
+static void drawBootAnim(uint32_t t) {
+  const int cx = 64, cy = 22;
+  if (t < 650) {
+    const int y = 63 - (int)(t * (63 - cy) / 650);
+    oled.drawBox(cx - 1, y - 1, 2, 3);
+    for (int k = 1; k < 6; k++) if ((t / 40 + k) % 2) oled.drawPixel(cx + ((k * 7) % 3) - 1, y + 3 + k * 3);
+    return;
+  }
+  const uint32_t b = t - 650;
+  if (b < 1100) {
+    const float r = 4 + b * 0.034f;
+    const float sag = b * b * 0.000006f;
+    for (int i = 0; i < 16; i++) {
+      const float a = i * 0.3927f;
+      const float x1 = cx + cosf(a) * r, y1 = cy + sinf(a) * r + sag;
+      const float x0 = cx + cosf(a) * r * 0.55f, y0 = cy + sinf(a) * r * 0.55f + sag * 0.5f;
+      if (b < 700) oled.drawLine((int)x0, (int)y0, (int)x1, (int)y1);
+      else if ((i + b / 60) % 3) oled.drawPixel((int)x1, (int)y1);
+    }
+    if (b < 120) oled.drawDisc(cx, cy, 5 - b / 30);
+  }
+  if (t > 1450) {
+    oled.setFont(u8g2_font_helvB14_tr);
+    const char* n = "PyroLink";
+    oled.drawStr((128 - oled.getStrWidth(n)) / 2, t > 1750 ? 30 : 30 + (int)(1750 - t) / 10, n);
+    if (t > 1700) {
+      oled.setFont(u8g2_font_6x10_tr);
+      char l[32]; snprintf(l, sizeof(l), "fw %s  Wi-Fi ch%d", FW_RELEASE, PN_WIFI_CHANNEL);
+      oled.drawStr((128 - oled.getStrWidth(l)) / 2, 46, l);
+      oled.drawStr((128 - oled.getStrWidth("PRG = ABORT ALL")) / 2, 58, "PRG = ABORT ALL");
+    }
+  }
+}
 
 static void displayBegin() {
   pinMode(Vext, OUTPUT); digitalWrite(Vext, LOW); delay(50);
   oled.begin(); oled.setBusClock(400000);
+  bootAnimAt = millis();
+  oled.clearBuffer(); drawBootAnim(0); oled.sendBuffer();
+}
+
+/** Top line: icons on the left (PC, LoRa, show clock), box count + radio channel on the right. */
+static void drawStatusBar(int live) {
+  int x = 0;
+  if (hostAlive) { drawIcon(x, 1, ICON_PC); x += 9; }
+  if (loraMode != LORA_OFF && ((loraMode == LORA_ON) || (millis() / 600) % 4)) { drawIcon(x, 1, ICON_LORA); x += 9; }
+  if (clkRun) { drawIcon(x, 1, ICON_SYNC); x += 9; }
+  oled.setFont(u8g2_font_5x7_tr);
+  char t[16]; snprintf(t, sizeof(t), "%d  ch%d", live, PN_WIFI_CHANNEL);
+  const int tw = oled.getStrWidth(t);
+  drawIcon(128 - tw - 10, 1, ICON_BOX);
+  oled.drawStr(128 - tw, 8, t);
+  oled.drawHLine(0, 10, 128);
 }
 
 static void displayUpdate() {
-  if (millis() - lastDraw < 200) return;
-  lastDraw = millis();
-  char l[32];
+  const uint32_t now = millis();
+  const bool anim = now - bootAnimAt < BOOT_ANIM_MS && !clkRun;
+  if (now - lastDraw < (anim ? 30 : 200)) return;
+  lastDraw = now;
   oled.clearBuffer();
-  oled.setFont(u8g2_font_6x10_tr);
-  snprintf(l, sizeof(l), "PYROLINK ch%d %s", PN_WIFI_CHANNEL, loraMode == LORA_OFF ? "" : loraMode == LORA_AUTO ? "+LoRa" : "LoRa");
-  oled.drawStr(0, 10, l);
-  oled.drawStr(128 - oled.getStrWidth(hostAlive ? "PC" : "--"), 10, hostAlive ? "PC" : "--");
-  oled.drawHLine(0, 13, 128);
+  if (anim) { drawBootAnim(now - bootAnimAt); oled.sendBuffer(); return; }
+  int live = 0;
+  for (int b = 1; b <= MAX_BOXES; b++) if (boxLive(boxes[b])) live++;
+  drawStatusBar(live);
+  char l[32];
+  int top;
   if (clkRun) {
     const long t = masterMs();
     if (t < 0) snprintf(l, sizeof(l), "T-%ld", (-t + 999) / 1000);
     else       snprintf(l, sizeof(l), "T+%ld.%ld", t / 1000, (t % 1000) / 100);
-    oled.setFont(u8g2_font_logisoso16_tr);
-    oled.drawStr(0, 34, l);
+    oled.setFont(u8g2_font_logisoso18_tr);
+    oled.drawStr((128 - oled.getStrWidth(l)) / 2, 32, l);
     oled.setFont(u8g2_font_6x10_tr);
     snprintf(l, sizeof(l), "music %+ldms", (long)lastClkErr);
-    oled.drawStr(70, 30, l);
+    oled.drawStr((128 - oled.getStrWidth(l)) / 2, 63, l);
+    top = 36;
+  } else {
+    oled.setFont(u8g2_font_helvB12_tr);
+    const char* w = hostAlive ? "READY" : "NO PC";
+    oled.drawStr((128 - oled.getStrWidth(w)) / 2, 27, w);
+    top = 31;
   }
-  int row = 0, live = 0;
-  for (int b = 1; b <= MAX_BOXES; b++) {
+  // boxes: number, then signal bars (ESP-NOW) or the LoRa antenna, two columns
+  oled.setFont(u8g2_font_6x10_tr);
+  int slot = 0;
+  const int maxSlots = clkRun ? 2 : 6;                  // during a show: one row under the clock
+  for (int b = 1; b <= MAX_BOXES && slot < maxSlots; b++) {
     const Box& x = boxes[b];
     if (!boxLive(x)) continue;
-    live++;
-    if (row < (clkRun ? 2 : 4)) {
-      if (x.path == VIA_LORA) snprintf(l, sizeof(l), "Box %d LoRa %d", b, x.lrssi);
-      else                    snprintf(l, sizeof(l), "Box %d  %d dBm", b, (int)x.nrssiAvg);
-      oled.drawStr(0, (clkRun ? 46 : 26) + row * 11, l);
-      row++;
-    }
+    const int cx = (slot % 2) * 64, cy = top + (slot / 2) * 10;
+    if (clkRun && slot / 2 > 0) break;
+    snprintf(l, sizeof(l), "B%d", b);
+    oled.drawStr(cx, cy + 8, l);
+    const int ix = cx + oled.getStrWidth(l) + 3;
+    if (x.path == VIA_LORA) { drawIcon(ix, cy, ICON_LORA); snprintf(l, sizeof(l), "%d", x.lrssi); }
+    else { drawBars(ix, cy, (int)x.nrssiAvg); snprintf(l, sizeof(l), "%d", (int)x.nrssiAvg); }
+    oled.drawStr(ix + 11, cy + 8, l);
+    slot++;
   }
-  if (!live) oled.drawStr(0, 30, "No boxes yet");
-  else if (row < live) { snprintf(l, sizeof(l), "+%d more", live - row); oled.drawStr(80, 63, l); }
+  if (!live && !clkRun) {
+    const char* m = "No boxes heard yet";
+    oled.drawStr((128 - oled.getStrWidth(m)) / 2, 45, m);
+  } else if (slot < live && !clkRun) {
+    snprintf(l, sizeof(l), "+%d more", live - slot);
+    oled.drawStr(128 - oled.getStrWidth(l), 63, l);
+  }
   oled.sendBuffer();
 }
 #else

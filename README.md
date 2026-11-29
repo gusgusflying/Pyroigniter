@@ -7,7 +7,7 @@ a desktop show designer and firing console, and an Android app.
 
 | What | Where | Updates |
 |---|---|---|
-| **Android app** | [apk/PyroIgniter-v3.12.apk](apk/PyroIgniter-v3.12.apk) | 3.8+ checks `latest.json` each time it opens, downloads the new APK, verifies the version and signing key, then opens Android's installer. |
+| **Android app** | [apk/PyroIgniter-v3.13.apk](apk/PyroIgniter-v3.13.apk) | 3.8+ checks `latest.json` each time it opens, downloads the new APK, verifies the version and signing key, then opens Android's installer. |
 | **Desktop app** (Linux) | Installers (.deb / Lubuntu tar.gz) are shared outside the repo; they're over GitHub's size limit. | 2.4.2+ checks [desktop-updates/latest.json](desktop-updates/latest.json) at startup and every 6 h, downloads the `.pyroupdate`, checks its SHA-256 and installs it in place. Older versions: download the `.pyroupdate` from `desktop-updates/` and open it from Settings → App updates. |
 | **Box / PyroLink firmware** | Bundled in the desktop app | Plug a box or PyroLink in by USB; the desktop app compiles and flashes it from Settings → Firmware. |
 
@@ -27,8 +27,8 @@ Both use the same box firmware and show files.
 
 | Folder | Contents |
 |---|---|
-| `firmware-v4/` | Current box firmware (v4.5): Bluetooth + ESP-NOW + LoRa, OLED, battery readout, post-fire check, show mailbox, phone clock sync |
-| `firmware-link/` | PyroLink USB master firmware (v1.3) |
+| `firmware-v4/` | Current box firmware (v4.6): Bluetooth + ESP-NOW + LoRa, OLED, battery readout, post-fire check, show mailbox, phone clock sync |
+| `firmware-link/` | PyroLink USB master firmware (v1.4) |
 | `firmware-v3/` | Older Bluetooth-only box firmware (phone only) |
 | `firmware-arduino/` | Bluetooth fork for Arduino Uno/Nano + HM-10 |
 | `desktop/` | Desktop app source (Kotlin, Compose Desktop) |
@@ -38,6 +38,7 @@ Both use the same box firmware and show files.
 | `docs/` | Master case concept and sourcing |
 | `apk/`, `latest.json` | Android update feed |
 | `desktop-updates/` | Desktop update feed |
+| `scripts/oled/` | Renders the box and PyroLink screens to PNGs on a PC (previews in `docs/screens/`) |
 | `scripts/stash/` | Runs the box's show-mailbox code on a PC, for testing the desktop and phone against it |
 
 ## ⚠️ Change the default keys before using real matches

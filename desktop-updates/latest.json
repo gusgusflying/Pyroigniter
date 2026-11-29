@@ -1,8 +1,8 @@
 {
-  "version": "2.4.5",
-  "file": "desktop-updates/PyroIgniter-update-2.4.5.pyroupdate",
-  "size": 1214669,
-  "sha256": "8a97705eabc1937b36277e510f48552255abe44f0e8e1e88ce5740a6aa508e7c",
+  "version": "2.4.6",
+  "file": "desktop-updates/PyroIgniter-update-2.4.6.pyroupdate",
+  "size": 1222445,
+  "sha256": "a326f535503ddc34088669cc369b31227518263a6422f41b8c0af6b7318eb406",
   "deps": "3232b08b98999a28",
-  "notes": "Carries box firmware 4.5.0: Bluetooth clock sync for the phone app's advanced mode (music-synced shows without a PyroLink), and slightly finer clock slewing for PyroLink shows. 2.4.4: Send to phone through a USB box."
+  "notes": "New box firmware 4.6.0 and PyroLink 1.4.0: start-up animation, status icons, battery top right, channels only when armed or picked. Dry run now turns off properly and clears the log."
 }
