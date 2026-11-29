@@ -1,0 +1,8 @@
+{
+  "version": "2.4.2",
+  "file": "desktop-updates/PyroIgniter-update-2.4.2.pyroupdate",
+  "size": 1122578,
+  "sha256": "85926695887e0cb567835111ad13e0d6a4e2341e728033b1c33d8efeb228f772",
+  "deps": "3232b08b98999a28",
+  "notes": "Battery readout, online auto-update checks, default-key warnings. Box firmware 4.3.0, PyroLink 1.3.0."
+}

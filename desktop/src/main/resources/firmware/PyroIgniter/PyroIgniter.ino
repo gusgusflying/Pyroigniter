@@ -1,0 +1,1357 @@
+/*
+ * PyroIgniter — igniter box firmware v4.3 (Bluetooth + 2.4 GHz)
+ * -----------------------------------------------------------------------------
+ * Same box as firmware v3 (8/16 channels, 74HC595 outputs, 74HC4067 continuity,
+ * fuse guard, on-board show runner, Heltec OLED), now with TWO radio links that
+ * carry the SAME v3 text protocol (see firmware/README.md):
+ *   - Bluetooth LE: the PyroIgniter phone app, unchanged (passkey-paired, bonded).
+ *   - PyroNet 2.4 GHz (ESP-NOW): the PyroIgniter desktop app, through a PyroLink
+ *     USB radio plugged into the PC.
+ *
+ * ONE CONTROLLER AT A TIME: whichever link ARMs the box owns it until it is SAFE
+ * again. While it's live, the other link can only make it safe (DISARM, SHOW
+ * ABORT); everything else from it is refused with "other_controller". Only the
+ * owner's PINGs count as the heartbeat, and losing the owner's link disarms.
+ *
+ * MUSIC-SYNCED SHOWS (desktop): the PyroLink beacons a master show clock that
+ * follows the music on the PC. During the countdown the box snaps to it; during
+ * the show it slews toward it (at most 20 ms per beacon). Each status reports the
+ * last sync error ("sy", ms) back: the timing check. If beacons stop, the box keeps
+ * running on its own crystal; if the whole 2.4 GHz link goes quiet for
+ * LINK_TIMEOUT_MS the show stops, like a lost Bluetooth link.
+ *
+ * SAFETY MODEL (v3, both links):
+ *   1. Physical ARM KEY in series with the firing battery. Key out = no fire.
+ *   2. 74HC595 /OE pulled UP (outputs high-Z) until a channel is in its pulse.
+ *   3. Boot hold-off. BLE: encrypted + passkey bonded. 2.4 GHz: HMAC-authenticated,
+ *      replay-protected frames (PN_KEY in PyroNet.h).
+ *   4. ARM returns a random session token; FIRE / SHOW START / CD must quote it.
+ *   5. ARM needs: that link connected, key ON, at least one channel with continuity.
+ *      SHOW START needs: show loaded + verified, every show channel has continuity.
+ *   6. Auto-disarm / abort on: DISARM, SHOW ABORT, owner's link lost, key OFF,
+ *      no PING from the owner for 3 s, 60 s idle while manually armed.
+ *   7. Pulse time limit, outputs forced off every loop unless armed, watchdog.
+ *   8. Fuse guard: at most MAX_CONCURRENT_FIRE channels pulse at once.
+ *
+ * SET BEFORE FLASHING EACH BOX: BOX_NUMBER (1, 2, 3 ...; the Bluetooth name becomes
+ * "PyroIgniter-<n>"), BLE_PASSKEY, and PN_KEY + PN_WIFI_CHANNEL in PyroNet.h (same
+ * on every board, PyroLink included).
+ *
+ * BUILD: ESP32 Arduino core 3.3.x (not 4.x: BLE API changed). Heltec build needs
+ * the U8g2 library. Generic ESP32 Dev Module: Tools -> Partition Scheme ->
+ * "Huge APP (3MB No OTA)" (Bluetooth + Wi-Fi don't fit the default 1.3 MB).
+ */
+
+#include <Arduino.h>
+#include <esp_task_wdt.h>
+#include <esp_random.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+#include <BLESecurity.h>
+#include "PyroNet.h"
+
+// ============================== HARDWARE ====================================
+#ifdef PYRO_NUM_CHANNELS
+constexpr int NUM_CHANNELS = PYRO_NUM_CHANNELS;
+#else
+constexpr int NUM_CHANNELS = 8;    // 8 (one 74HC595) or 16 (two, daisy-chained)
+#endif
+static_assert(NUM_CHANNELS == 8 || NUM_CHANNELS == 16, "NUM_CHANNELS must be 8 or 16");
+
+#if defined(ARDUINO_HELTEC_WIFI_LORA_32_V3)
+#define HAS_OLED 1
+constexpr int PIN_SR_DATA  = 38;
+constexpr int PIN_SR_CLK   = 39;
+constexpr int PIN_SR_LATCH = 40;
+constexpr int PIN_SR_OE    = 41;   // /OE: 10k pull-UP to 3.3 V on the board
+constexpr int PIN_MUX_S0   = 42;
+constexpr int PIN_MUX_S1   = 47;
+constexpr int PIN_MUX_S2   = 48;
+constexpr int PIN_MUX_S3   = -1;
+constexpr int PIN_MUX_SIG  = 4;
+constexpr int PIN_KEY      = 5;
+constexpr int PIN_BAT      = 7;    // battery sense: 100k from BAT+ (before the arm key) / 20k to GND (optional)
+constexpr int PIN_BUZZER   = 6;
+constexpr int PIN_LED      = 35;
+constexpr int PIN_BUTTON   = 0;    // PRG button: screen pages only
+constexpr int PIN_LORA_NSS = 8;
+static_assert(NUM_CHANNELS == 8, "Heltec V3 pin map supports 8 channels");
+#else
+#define HAS_OLED 0
+constexpr int PIN_SR_DATA  = 23;
+constexpr int PIN_SR_CLK   = 18;
+constexpr int PIN_SR_LATCH = 19;
+constexpr int PIN_SR_OE    = 21;
+constexpr int PIN_MUX_S0   = 25;
+constexpr int PIN_MUX_S1   = 26;
+constexpr int PIN_MUX_S2   = 27;
+constexpr int PIN_MUX_S3   = 32;
+constexpr int PIN_MUX_SIG  = 34;
+constexpr int PIN_KEY      = 35;
+constexpr int PIN_BAT      = 36;   // battery sense: 100k from BAT+ (before the arm key) / 20k to GND (optional)
+constexpr int PIN_BUZZER   = 33;
+constexpr int PIN_LED      = 2;
+#endif
+
+// ============================== CONFIG ======================================
+#ifdef PYRO_BOX_NUMBER
+constexpr uint8_t  BOX_NUMBER  = PYRO_BOX_NUMBER;
+constexpr uint32_t BLE_PASSKEY = PYRO_BLE_PASSKEY;
+#else
+constexpr uint8_t  BOX_NUMBER  = 1;               // !!! 1, 2, 3 ... one per box !!!
+constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use !!!
+#endif
+static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
+constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
+#define FW_RELEASE "4.3.0"                        // this build (the desktop updater compares it)
+
+constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
+constexpr float KEY_ON_MIN_V      = 6.0f;
+constexpr float CONT_MIN_FRACTION = 0.80f;
+
+constexpr uint32_t BOOT_HOLDOFF_MS      = 3000;
+constexpr uint32_t ARM_IDLE_TIMEOUT_MS  = 60000;
+constexpr uint32_t HEARTBEAT_TIMEOUT_MS = 3000;
+constexpr uint32_t FIRE_PULSE_MS        = 500;
+constexpr uint32_t SHOW_COUNTDOWN_MS    = 5000;
+constexpr uint32_t COUNTDOWN_MIN_MS     = 3000;
+constexpr uint32_t COUNTDOWN_MAX_MS     = 600000;
+constexpr int      MAX_CONCURRENT_FIRE  = 4;
+constexpr uint32_t SHOW_MAX_MS          = 60UL * 60UL * 1000UL;
+constexpr uint32_t CONT_SCAN_MS         = 100;
+constexpr uint32_t STATUS_INTERVAL_MS   = 500;
+constexpr uint32_t INFO_INTERVAL_MS     = 3000;
+constexpr uint32_t WDT_TIMEOUT_S        = 5;
+
+#define SERVICE_UUID "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+#define RX_UUID      "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+#define TX_UUID      "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+
+// 2.4 GHz link
+constexpr uint32_t LINK_TIMEOUT_MS   = 1500;  // no valid conductor frame this long = link lost
+constexpr uint32_t HELLO_INTERVAL_MS = 300;
+constexpr uint32_t RETRY_MS          = 40;    // resend an unacknowledged event
+constexpr int      RETRY_MAX         = 12;
+// Clock sync
+constexpr int32_t  SYNC_LATENCY_MS   = 1;     // radio + processing delay of a beacon
+constexpr int32_t  SYNC_SLEW_MAX_MS  = 20;    // per beacon, during the show
+constexpr int32_t  SYNC_JUMP_MS      = 2000;  // larger errors during the show: ignore (bad beacon)
+// Key-on continuity check: when the arm key goes in, every channel is checked one at a
+// time with a beep: a short chirp = continuity, a long low tone = open.
+constexpr uint32_t CHECK_START_MS    = 400;   // key must be in this long first (debounce)
+constexpr uint32_t CHECK_STEP_MS     = 800;   // one channel per step
+constexpr uint32_t BEEP_OK_MS        = 80;
+constexpr uint32_t BEEP_OPEN_MS      = 500;
+constexpr bool     BUZZER_IS_PASSIVE = false; // true = passive piezo: OK and OPEN get different pitches
+constexpr uint32_t TONE_OK_HZ        = 2700;
+constexpr uint32_t TONE_OPEN_HZ      = 400;
+// No-match test mode (desktop): outputs are energized with NOTHING connected. Every
+// channel must read open, checked again before every pulse; it ends on key-out, reboot,
+// TESTMODE 0 or after this long unused.
+constexpr uint32_t TEST_MODE_MAX_IDLE_MS = 15UL * 60UL * 1000UL;
+// LoRa backup path (Heltec only): the desktop counts as connected while EITHER radio
+// has heard from the PyroLink recently.
+constexpr uint32_t LORA_ALIVE_MS     = 3500;
+// Post-fire check (real firing only): after a channel's pulse ends, watch its continuity.
+// Open for 2 scans in a row = the bridgewire burned through (confirmed). Still closed at the
+// end of the window = "closed": MJG matches are made to fire in series and often stay closed
+// after a good ignition, so the box only REPORTS this; the desktop decides what it means.
+constexpr uint32_t POSTFIRE_DELAY_MS  = 250;  // after the pulse ends, before the first look
+constexpr uint32_t POSTFIRE_WINDOW_MS = 1500; // how long to wait for it to open
+
+// Battery readout. With the sense divider on PIN_BAT the battery is measured all the time;
+// without it, only while the arm key is in (from the key-sense divider).
+enum class BatteryType : uint8_t { SLA_12V, LIFEPO4_4S, LIPO_3S };
+constexpr BatteryType BATTERY_TYPE = BatteryType::SLA_12V;   // !!! set to your firing battery !!!
+constexpr float  BAT_SENSE_MIN_V  = 4.0f;    // below this on PIN_BAT = divider not fitted
+constexpr int    BAT_LOW_PCT      = 20;      // OLED flashes LOW BAT, apps warn
+
+// ============================== STATE =======================================
+enum class State : uint8_t { SAFE, ARMED, COUNTDOWN, SHOW };
+
+static State    state          = State::SAFE;
+static uint32_t stateSince     = 0;
+static uint32_t lastActivity   = 0;
+static uint32_t lastHeartbeat  = 0;
+static uint32_t lastStatus     = 0;
+static uint32_t lastContScan   = 0;
+static char     armToken[7]    = {0};
+
+// Which link sent a command / owns the box while it's live.
+enum Src : uint8_t { SRC_NONE = 0, SRC_BLE = 1, SRC_NET = 2 };
+static Src owner = SRC_NONE;
+static const char* srcName(Src s) { return s == SRC_BLE ? "phone" : s == SRC_NET ? "desktop" : "none"; }
+
+static volatile bool bleConnected      = false;
+static volatile bool bleJustDisconnect = false;
+static BLEServer*         server = nullptr;
+static BLECharacteristic* txChar = nullptr;
+
+struct Cmd { char text[64]; Src src; };
+static QueueHandle_t cmdQueue;
+
+static float    vKey     = 0.0f;
+static float    vBat     = -1.0f;   // firing battery, volts (smoothed); -1 = can't tell right now
+static bool     batSense = false;   // the PIN_BAT divider is fitted
+static int      batPct   = -1;
+static bool     keyOn    = false;
+static uint32_t contMask = 0;
+
+static uint32_t outMask = 0;
+static uint32_t fireUntil[NUM_CHANNELS] = {0};
+static uint32_t pendingMask = 0;
+static uint32_t pendingDue[NUM_CHANNELS] = {0};
+static int16_t  pendingCue[NUM_CHANNELS];
+
+struct Cue { uint32_t ms; uint8_t ch; };
+static Cue      show[NUM_CHANNELS];
+static uint8_t  showCount  = 0;
+static bool     showLoaded = false;
+static uint8_t  showNext   = 0;
+static uint32_t showT0     = 0;    // millis() at T = 0 (moved by clock sync)
+static uint32_t lastBeepSec = 0xFFFFFFFF;
+static uint32_t countdownMs = SHOW_COUNTDOWN_MS;
+
+// ---- radio link
+struct RxItem { uint8_t mac[6]; int8_t rssi; uint8_t len; uint32_t atMs; uint8_t data[250]; };
+static QueueHandle_t rxQueue;
+static bool     linked        = false;
+static uint8_t  condMac[6]    = {0};
+static uint32_t myNonce       = 0;     // conductor frames must be MAC'd with this
+static uint32_t condNonce     = 0;     // our frames are MAC'd with this
+static uint32_t rxCtr         = 0;     // last counter accepted from the conductor
+static uint32_t txCtr         = 0;
+static uint32_t lastLinkRx    = 0;
+static uint32_t lastHello     = 0;
+static uint16_t lastExecSeq   = 0;
+static int8_t   linkRssi      = 0;
+// LoRa backup path
+static uint32_t loraNonce     = 0;     // the PyroLink's next LoRa request must be MAC'd with this
+static uint32_t lastLoraRx    = 0;
+static bool     loraSeen      = false;
+static int8_t   loraRssi      = 0;
+static uint8_t  lastRejectCode = 0, lastDisarmCode = 0;
+static uint32_t lastMissing   = 0;
+static bool loraAlive() { return loraSeen && millis() - lastLoraRx < LORA_ALIVE_MS; }
+/** The desktop (via the PyroLink) can reach us on at least one radio. */
+static bool desktopLinked();
+// clock sync
+static bool     synced        = false; // this countdown/show has taken the master clock
+static int32_t  lastSyncErr   = 0;
+static uint32_t lastBeaconAt  = 0;
+static bool     masterRunning = false;
+
+// reliable outbox (events): one in flight, FIFO
+constexpr int OUTBOX = 12;
+struct OutMsg { uint16_t seq; uint8_t len; char text[PN_MAX_PAY]; };
+static OutMsg   outbox[OUTBOX];
+static int      obHead = 0, obCount = 0;
+static uint16_t obSeq = 0;
+static uint32_t obSentAt = 0;
+static int      obTries = 0;
+
+// ============================== HELPERS =====================================
+static const char* stateName(State s) {
+  switch (s) {
+    case State::SAFE:      return "SAFE";
+    case State::ARMED:     return "ARMED";
+    case State::COUNTDOWN: return "COUNTDOWN";
+    case State::SHOW:      return "SHOW";
+  }
+  return "?";
+}
+
+static void sendTextNow(const char* t, uint8_t len, uint16_t seq) {
+  pnSend(condMac, PN_TEXT, BOX_NUMBER, ++txCtr, seq, t, len, condNonce);
+}
+
+// Status lines: best effort (a fresh one follows in 500 ms). Events: acknowledged + retried.
+static void notify(const char* json, bool reliable = true) {
+  Serial.println(json);
+  if (bleConnected && txChar) {
+    txChar->setValue((uint8_t*)json, strlen(json));
+    txChar->notify();
+  }
+  if (!linked) return;
+  size_t n = strlen(json);
+  if (n > (size_t)PN_MAX_PAY) n = PN_MAX_PAY;
+  if (!reliable) { sendTextNow(json, n, 0); return; }
+  if (obCount == OUTBOX) { obHead = (obHead + 1) % OUTBOX; obCount--; }   // drop oldest
+  OutMsg& m = outbox[(obHead + obCount) % OUTBOX];
+  if (++obSeq == 0) obSeq = 1;
+  m.seq = obSeq; m.len = n; memcpy(m.text, json, n);
+  obCount++;
+  if (obCount == 1) { sendTextNow(m.text, m.len, m.seq); obSentAt = millis(); obTries = 1; }
+}
+
+static void serviceOutbox() {
+  if (!obCount || !linked) return;
+  if (millis() - obSentAt < RETRY_MS) return;
+  if (obTries >= RETRY_MAX) {                 // give up on this one, move to the next
+    obHead = (obHead + 1) % OUTBOX; obCount--; obTries = 0;
+    if (!obCount) return;
+  }
+  OutMsg& m = outbox[obHead];
+  sendTextNow(m.text, m.len, m.seq); obSentAt = millis(); obTries++;
+}
+
+static void onAck(uint16_t seq) {
+  if (!obCount || outbox[obHead].seq != seq) return;
+  obHead = (obHead + 1) % OUTBOX; obCount--; obTries = 0;
+  if (obCount) { OutMsg& m = outbox[obHead]; sendTextNow(m.text, m.len, m.seq); obSentAt = millis(); obTries = 1; }
+}
+
+static void sendEvent(const char* evt, const char* key = nullptr, const char* val = nullptr) {
+  char buf[128];
+  if (key && val)
+    snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"%s\",\"%s\":\"%s\"}", evt, key, val);
+  else
+    snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"%s\"}", evt);
+  notify(buf);
+}
+
+static uint32_t firedMask = 0;
+static void lcdNote(const char* prefix, const char* text);
+
+// buzzer (active buzzer: on/off; passive piezo: tones)
+static uint32_t beepUntil = 0;
+static bool     buzzerReady = false;
+static void buzzerTone(uint32_t hz) {
+  if (BUZZER_IS_PASSIVE) {
+    if (!buzzerReady) { ledcAttach(PIN_BUZZER, 2000, 8); buzzerReady = true; }
+    ledcWriteTone(PIN_BUZZER, hz);
+  } else buzzerSet(hz ? HIGH : LOW);
+}
+static void buzzerSet(int on) { buzzerTone(on ? TONE_OK_HZ : 0); }
+static void beep(uint32_t ms, uint32_t hz) { buzzerTone(hz); beepUntil = millis() + ms; if (!beepUntil) beepUntil = 1; }
+
+// key-on continuity check
+static bool     chkActive = false, chkDone = false, keyWasOn = false;
+static int      chkIdx = 0;
+static uint32_t chkNextAt = 0, chkMask = 0, keyOnAt = 0;
+
+// post-fire check
+static uint32_t pfWatch = 0, pfOpen = 0, pfStuck = 0;
+static uint32_t pfEndAt[NUM_CHANNELS] = {0};
+static uint8_t  pfOpenRun[NUM_CHANNELS] = {0};
+
+// no-match test mode
+static bool     testMode = false;
+static uint32_t testModeAt = 0;
+
+static void reject(const char* reason) { lastRejectCode = pnReasonCode(reason); lcdNote("Refused: ", reason); sendEvent("rejected", "reason", reason); }
+
+static uint32_t showDurationMs() { return showCount ? show[showCount - 1].ms : 0; }
+
+static void sendStatus() {
+  const uint32_t now = millis();
+  uint32_t armLeft = 0;
+  if (state == State::ARMED) {
+    uint32_t idle = now - lastActivity;
+    armLeft = idle < ARM_IDLE_TIMEOUT_MS ? ARM_IDLE_TIMEOUT_MS - idle : 0;
+  }
+  long showMs = 0;
+  if (state == State::COUNTDOWN || state == State::SHOW) showMs = (long)(now - showT0);
+  char buf[240];
+  snprintf(buf, sizeof(buf),
+           "{\"t\":\"status\",\"state\":\"%s\",\"key\":%d,\"vbat\":%.2f,\"ch\":%d,\"cont\":%lu,"
+           "\"loaded\":%d,\"showN\":%u,\"showDur\":%lu,\"showMs\":%ld,\"next\":%u,\"armLeftMs\":%lu,"
+           "\"q\":%d,\"fw\":%d,\"sy\":%ld,\"own\":%d,\"tm\":%d,\"ck\":%d,\"bat\":%.2f}",
+           stateName(state), keyOn ? 1 : 0, vKey, NUM_CHANNELS, (unsigned long)contMask,
+           showLoaded ? 1 : 0, showCount, (unsigned long)showDurationMs(), showMs, showNext,
+           (unsigned long)armLeft, __builtin_popcount(pendingMask), FW_VERSION,
+           (long)(synced ? lastSyncErr : 0), (int)owner, testMode ? 1 : 0, chkActive ? 1 : 0, vBat);
+  notify(buf, false);
+}
+
+// Who we are (every INFO_INTERVAL_MS, separate from status so status stays one frame):
+// box number, board, release, and whether this box can use the LoRa backup.
+static void sendInfo() {
+  char buf[200];
+  snprintf(buf, sizeof(buf),
+           "{\"t\":\"info\",\"dev\":\"box\",\"box\":%u,\"hw\":\"%s\",\"ver\":\"%s\",\"fw\":%d,\"ch\":%d,\"lora\":%d,\"pfo\":%lu,\"pfs\":%lu,\"bp\":%d,\"bt\":\"%s\",\"bs\":%d}",
+           BOX_NUMBER, PN_HW_NAME, FW_RELEASE, FW_VERSION, NUM_CHANNELS, (PN_HAS_LORA && pnLoraOk) ? 1 : 0,
+           (unsigned long)pfOpen, (unsigned long)pfStuck, batPct, batteryTypeName(), batSense ? 1 : 0);
+  notify(buf, false);
+}
+
+// ---------------------------------------------------------------- outputs
+static void shiftOutMask(uint32_t mask) {
+  digitalWrite(PIN_SR_LATCH, LOW);
+  for (int b = NUM_CHANNELS - 1; b >= 0; b--) {
+    digitalWrite(PIN_SR_DATA, (mask >> b) & 1);
+    digitalWrite(PIN_SR_CLK, HIGH);
+    digitalWrite(PIN_SR_CLK, LOW);
+  }
+  digitalWrite(PIN_SR_LATCH, HIGH);
+}
+
+static void allOutputsOff() {
+  digitalWrite(PIN_SR_OE, HIGH);
+  outMask = 0;
+  pendingMask = 0;
+  shiftOutMask(0);
+}
+
+static void disarm(const char* reason);
+static void matchDetected(uint32_t mask);
+static void setTestMode(bool on, const char* why);
+
+static bool startFire(int ch) {
+  if (!(state == State::ARMED || state == State::SHOW)) return false;
+  if (testMode) {
+    // No-match test: prove every (idle) channel is still open right before the pulse.
+    readKey(); scanContinuity();
+    if (contMask) { matchDetected(contMask); return false; }
+  }
+  const int i = ch - 1;
+  outMask |= (1UL << i);
+  fireUntil[i] = millis() + FIRE_PULSE_MS;
+  firedMask |= (1UL << i);
+  pfOpen &= ~(1UL << i); pfStuck &= ~(1UL << i);
+  if (!testMode) {                       // nothing is connected in test mode: nothing to confirm
+    pfWatch |= (1UL << i);
+    pfEndAt[i] = fireUntil[i] + POSTFIRE_DELAY_MS + POSTFIRE_WINDOW_MS;
+    pfOpenRun[i] = 0;
+  }
+  shiftOutMask(outMask);
+  digitalWrite(PIN_SR_OE, LOW);
+  return true;
+}
+
+static void emitFired(int ch, int cueIdx, uint32_t dueAt, bool queued) {
+  char buf[112];
+  const uint32_t now = millis();
+  if (cueIdx >= 0) {
+    snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"cue\",\"i\":%d,\"ch\":%d,\"ms\":%lu,\"at\":%lu,\"q\":%d}",
+             cueIdx, ch, (unsigned long)show[cueIdx].ms, (unsigned long)(now - showT0), queued ? 1 : 0);
+  } else {
+    snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"fired\",\"ch\":%d,\"q\":%d,\"waitMs\":%lu}",
+             ch, queued ? 1 : 0, (unsigned long)(now - dueAt));
+  }
+  notify(buf);
+}
+
+static void requestFire(int ch, int cueIdx) {
+  const int i = ch - 1;
+  if (__builtin_popcount(outMask) < MAX_CONCURRENT_FIRE) {
+    if (startFire(ch)) emitFired(ch, cueIdx, millis(), false);
+  } else {
+    pendingMask |= (1UL << i);
+    pendingDue[i] = millis();
+    pendingCue[i] = cueIdx;
+  }
+}
+
+static void servicePending() {
+  while (pendingMask && __builtin_popcount(outMask) < MAX_CONCURRENT_FIRE) {
+    int best = -1;
+    for (int i = 0; i < NUM_CHANNELS; i++) {
+      if (!(pendingMask & (1UL << i))) continue;
+      if (best < 0 || (int32_t)(pendingDue[i] - pendingDue[best]) < 0) best = i;
+    }
+    pendingMask &= ~(1UL << best);
+    if (!startFire(best + 1)) return;
+    emitFired(best + 1, pendingCue[best], pendingDue[best], true);
+  }
+}
+
+static void updateOutputs() {
+  const bool mayFire = (state == State::ARMED || state == State::SHOW) && keyOn;
+  if (!mayFire) { if (outMask || pendingMask || digitalRead(PIN_SR_OE) == LOW) allOutputsOff(); return; }
+  const uint32_t now = millis();
+  uint32_t m = outMask;
+  for (int i = 0; i < NUM_CHANNELS; i++)
+    if ((m & (1UL << i)) && (int32_t)(now - fireUntil[i]) >= 0) m &= ~(1UL << i);
+  if (m != outMask) {
+    outMask = m;
+    if (!outMask) { digitalWrite(PIN_SR_OE, HIGH); shiftOutMask(0); }
+    else shiftOutMask(outMask);
+  }
+  servicePending();
+  if (!outMask) digitalWrite(PIN_SR_OE, HIGH);
+}
+
+// ---------------------------------------------------------------- sensors
+static float readVolts(int pin, int samples = 8) {
+  uint32_t mv = 0;
+  for (int i = 0; i < samples; i++) mv += analogReadMilliVolts(pin);
+  return (mv / (float)samples) / 1000.0f * DIVIDER_RATIO;
+}
+
+/** Resting-voltage state of charge for the battery type. Rough under load. */
+static int batteryPercent(float v) {
+  if (v <= 0) return -1;
+  static const float SLA[][2]  = {{10.50f,0},{11.51f,10},{11.66f,20},{11.81f,30},{11.96f,40},{12.10f,50},{12.24f,60},{12.37f,70},{12.50f,80},{12.62f,90},{12.73f,100}};
+  static const float LFP[][2]  = {{10.0f,0},{12.0f,10},{12.8f,20},{12.9f,30},{13.0f,40},{13.05f,50},{13.1f,60},{13.15f,70},{13.2f,80},{13.3f,90},{13.6f,100}};
+  static const float LIPO[][2] = {{9.0f,0},{10.5f,10},{11.1f,20},{11.3f,30},{11.4f,40},{11.5f,50},{11.6f,60},{11.8f,70},{12.0f,80},{12.3f,90},{12.6f,100}};
+  const float (*t)[2] = BATTERY_TYPE == BatteryType::LIFEPO4_4S ? LFP : BATTERY_TYPE == BatteryType::LIPO_3S ? LIPO : SLA;
+  if (v <= t[0][0]) return 0;
+  for (int i = 1; i < 11; i++)
+    if (v <= t[i][0]) return (int)(t[i - 1][1] + (v - t[i - 1][0]) / (t[i][0] - t[i - 1][0]) * (t[i][1] - t[i - 1][1]) + 0.5f);
+  return 100;
+}
+static const char* batteryTypeName() {
+  return BATTERY_TYPE == BatteryType::LIFEPO4_4S ? "lifepo4" : BATTERY_TYPE == BatteryType::LIPO_3S ? "lipo3s" : "sla";
+}
+
+/** Every 500 ms. Skipped during a pulse (the voltage sags for 0.5 s; that's not the battery's charge). */
+static void readBattery() {
+  if (outMask) return;
+  const float raw = readVolts(PIN_BAT, 8);
+  batSense = raw >= BAT_SENSE_MIN_V;
+  const float v = batSense ? raw : (keyOn ? vKey : -1.0f);
+  if (v < 0) { vBat = -1; batPct = -1; return; }
+  vBat = (vBat < 0 || fabsf(v - vBat) > 1.0f) ? v : vBat * 0.8f + v * 0.2f;
+  batPct = batteryPercent(vBat);
+}
+static bool batteryLow() { return batPct >= 0 && batPct < BAT_LOW_PCT; }
+
+static void readKey() {
+  vKey  = readVolts(PIN_KEY);
+  keyOn = vKey >= KEY_ON_MIN_V;
+}
+
+// One channel's continuity. Only meaningful with the key in (the sense current comes
+// from the battery rail after the key), so with the key out nothing is measured at all.
+static bool readChannel(int i) {
+  if (!keyOn) return false;
+  digitalWrite(PIN_MUX_S0, i & 1);
+  digitalWrite(PIN_MUX_S1, (i >> 1) & 1);
+  digitalWrite(PIN_MUX_S2, (i >> 2) & 1);
+  if (PIN_MUX_S3 >= 0) digitalWrite(PIN_MUX_S3, (i >> 3) & 1);
+  delayMicroseconds(60);
+  analogReadMilliVolts(PIN_MUX_SIG);
+  return readVolts(PIN_MUX_SIG, 4) >= vKey * CONT_MIN_FRACTION;
+}
+
+static void scanContinuity() {
+  uint32_t m = 0;
+  if (keyOn) {
+    for (int i = 0; i < NUM_CHANNELS; i++) {
+      if (outMask & (1UL << i)) continue;
+      if (readChannel(i)) m |= (1UL << i);
+    }
+  }
+  contMask = m;
+}
+
+static void emitFireCheck(int i, const char* res) {
+  char b[96];
+  snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"fire_check\",\"ch\":%d,\"res\":\"%s\"}", i + 1, res);
+  notify(b);
+}
+
+// Runs right after every background continuity scan (fresh contMask).
+static void servicePostFire(uint32_t now) {
+  if (!pfWatch) return;
+  for (int i = 0; i < NUM_CHANNELS; i++) {
+    const uint32_t bit = 1UL << i;
+    if (!(pfWatch & bit)) continue;
+    if (outMask & bit) continue;                                         // still pulsing
+    if ((int32_t)(now - (fireUntil[i] + POSTFIRE_DELAY_MS)) < 0) continue;
+    if (!keyOn) { pfWatch &= ~bit; emitFireCheck(i, "unknown"); continue; }   // no sense voltage
+    if (contMask & bit) pfOpenRun[i] = 0;
+    else if (++pfOpenRun[i] >= 2) { pfWatch &= ~bit; pfOpen |= bit; emitFireCheck(i, "open"); continue; }
+    if ((int32_t)(now - pfEndAt[i]) >= 0) {
+      pfWatch &= ~bit; pfStuck |= bit; emitFireCheck(i, "closed");
+      lcdNote("Fired, still: ", "closed");
+    }
+  }
+}
+
+// ---------------------------------------------------------------- state
+static void setState(State s) { state = s; stateSince = millis(); }
+
+static void disarm(const char* reason) {
+  allOutputsOff();
+  const bool wasLive = (state != State::SAFE);
+  const bool wasShow = (state == State::COUNTDOWN || state == State::SHOW);
+  setState(State::SAFE);
+  memset(armToken, 0, sizeof(armToken));
+  showNext = 0;
+  synced = false;
+  owner = SRC_NONE;
+  if (wasLive) lastDisarmCode = pnReasonCode(reason);
+  buzzerSet(LOW);
+  if (wasShow && strcmp(reason, "show_complete") != 0) sendEvent("show_aborted", "reason", reason);
+  if (wasLive) lcdNote("Disarmed: ", reason);
+  if (wasLive) sendEvent("disarmed", "reason", reason);
+}
+
+// A channel showed continuity in no-match test mode: something may be connected.
+static void rejectMatch(uint32_t mask) {
+  lastRejectCode = pnReasonCode("match_detected"); lastMissing = mask;
+  lcdNote("TEST: ", "match found!");
+  char b[96]; snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"rejected\",\"reason\":\"match_detected\",\"mask\":%lu}", (unsigned long)mask);
+  notify(b);
+}
+static void matchDetected(uint32_t mask) {
+  char b[96]; snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"match_detected\",\"mask\":%lu}", (unsigned long)mask);
+  notify(b);
+  lastMissing = mask;
+  disarm("match_detected");
+  setTestMode(false, "match_detected");
+  beep(1500, TONE_OPEN_HZ);
+}
+static void setTestMode(bool on, const char* why) {
+  if (testMode == on) return;
+  testMode = on; testModeAt = millis();
+  lcdNote(on ? "TEST MODE " : "Test mode off: ", on ? "no matches" : why);
+  char b[80]; snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"test_mode\",\"on\":%d,\"why\":\"%s\"}", on ? 1 : 0, why);
+  notify(b);
+}
+
+// ============================== COMMANDS (v3 protocol) ======================
+static void startCountdown(unsigned long cd) {
+  if (cd < COUNTDOWN_MIN_MS || cd > COUNTDOWN_MAX_MS) { reject("bad_countdown"); return; }
+  readKey(); scanContinuity();
+  if (!keyOn)                            { disarm("key_off"); return; }
+  if (testMode && contMask) { rejectMatch(contMask); return; }
+  uint32_t need = 0;
+  for (int i = 0; i < showCount; i++) need |= 1UL << (show[i].ch - 1);
+  uint32_t missing = testMode ? 0 : (need & ~contMask);
+  if (missing) {
+    char m[12]; snprintf(m, sizeof(m), "%lu", (unsigned long)missing);
+    lastRejectCode = pnReasonCode("missing"); lastMissing = missing;
+    sendEvent("rejected", "missing", m);
+    return;
+  }
+  showNext = 0;
+  countdownMs = cd;
+  showT0 = millis() + cd;
+  synced = false;
+  lastBeepSec = 0xFFFFFFFF;
+  setState(State::COUNTDOWN);
+  char buf[64];
+  snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"countdown\",\"cdMs\":%lu}", cd);
+  notify(buf);
+}
+
+static uint32_t showCrc() {
+  char t[16]; uint32_t crc = 0;
+  for (int i = 0; i < showCount; i++) {
+    int n = snprintf(t, sizeof(t), "%u@%lu;", show[i].ch, (unsigned long)show[i].ms);
+    crc = pnCrc32((const uint8_t*)t, n, crc);
+  }
+  return crc;
+}
+
+static void handleShowCommand(const char* args) {
+  if (strcmp(args, "CLEAR") == 0) {
+    if (state != State::SAFE) { reject("not_safe_state"); return; }
+    showCount = 0; showLoaded = false; showNext = 0;
+    sendEvent("show_cleared");
+    return;
+  }
+  if (strncmp(args, "ADD ", 4) == 0) {
+    if (state != State::SAFE) { reject("not_safe_state"); return; }
+    int ch = 0; unsigned long ms = 0;
+    if (sscanf(args + 4, "%d %lu", &ch, &ms) != 2) { reject("bad_cue"); return; }
+    if (ch < 1 || ch > NUM_CHANNELS)               { reject("bad_channel"); return; }
+    if (ms > SHOW_MAX_MS)                          { reject("cue_too_late"); return; }
+    if (showCount >= NUM_CHANNELS)                 { reject("show_full"); return; }
+    for (int i = 0; i < showCount; i++)
+      if (show[i].ch == ch)                        { reject("channel_reused"); return; }
+    show[showCount++] = { (uint32_t)ms, (uint8_t)ch };
+    showLoaded = false;
+    return;
+  }
+  if (strncmp(args, "END ", 4) == 0) {
+    if (state != State::SAFE) { reject("not_safe_state"); return; }
+    int n = atoi(args + 4);
+    if (n != showCount || n == 0) { showCount = 0; showLoaded = false; reject("count_mismatch"); return; }
+    for (int i = 1; i < showCount; i++) {   // sort by time, then channel
+      Cue c = show[i]; int j = i - 1;
+      while (j >= 0 && (show[j].ms > c.ms || (show[j].ms == c.ms && show[j].ch > c.ch))) { show[j + 1] = show[j]; j--; }
+      show[j + 1] = c;
+    }
+    uint32_t chMask = 0;
+    for (int i = 0; i < showCount; i++) chMask |= 1UL << (show[i].ch - 1);
+    showLoaded = true; showNext = 0;
+    char buf[140];
+    snprintf(buf, sizeof(buf), "{\"t\":\"evt\",\"evt\":\"show_loaded\",\"n\":%u,\"durMs\":%lu,\"chMask\":%lu,\"crc\":%lu}",
+             showCount, (unsigned long)showDurationMs(), (unsigned long)chMask, (unsigned long)showCrc());
+    notify(buf);
+    return;
+  }
+  if (strncmp(args, "START ", 6) == 0) {
+    char tok[8] = {0}; unsigned long cd = SHOW_COUNTDOWN_MS;
+    if (sscanf(args + 6, "%7s %lu", tok, &cd) < 1) { reject("bad_start"); return; }
+    if (state != State::ARMED)             { reject("not_armed"); return; }
+    if (strcmp(tok, armToken) != 0)        { disarm("bad_token"); return; }
+    if (!showLoaded)                       { reject("no_show_loaded"); return; }
+    startCountdown(cd);
+    return;
+  }
+  if (strcmp(args, "ABORT") == 0) {
+    if (state == State::COUNTDOWN || state == State::SHOW) disarm("user_abort");
+    return;
+  }
+  reject("unknown_show_command");
+}
+
+static void handleCommand(char* cmd, Src src) {
+  size_t n = strlen(cmd);
+  while (n && (cmd[n - 1] == '\r' || cmd[n - 1] == '\n' || cmd[n - 1] == ' ')) cmd[--n] = 0;
+
+  // Making the box safe is always allowed, from either link.
+  if (strcmp(cmd, "STATUS") == 0) { sendStatus(); return; }
+  if (strcmp(cmd, "DISARM") == 0) { if (state != State::SAFE) disarm(src == owner ? "user" : "other_controller"); else sendStatus(); return; }
+  if (strcmp(cmd, "SHOW ABORT") == 0) { if (state == State::COUNTDOWN || state == State::SHOW) disarm("user_abort"); return; }
+  // The desktop's post-fire rule failed on this box (a fired channel kept continuity).
+  if (strcmp(cmd, "SHOW ABORT FIRECHK") == 0) { if (state != State::SAFE) disarm("fire_check"); return; }
+  if (strcmp(cmd, "TESTMODE 0") == 0) { setTestMode(false, "user"); sendStatus(); return; }
+  // LOST: the PyroLink lost the desktop app. Only matters if the desktop owns us.
+  if (strcmp(cmd, "LOST") == 0)   { if (state != State::SAFE && owner == src) disarm("disconnected"); return; }
+
+  // While live, only the controller that armed us is listened to.
+  if (state != State::SAFE && src != owner) {
+    if (strcmp(cmd, "PING") != 0) reject("other_controller");
+    return;
+  }
+  lastHeartbeat = millis();
+  if (strcmp(cmd, "PING") == 0)   return;
+  if (strncmp(cmd, "SHOW ", 5) == 0) { handleShowCommand(cmd + 5); return; }
+
+  if (strcmp(cmd, "ARM") == 0) {
+    if (millis() < BOOT_HOLDOFF_MS) { reject("boot_holdoff");   return; }
+    if (state != State::SAFE)       { reject("not_safe_state"); return; }
+    if (src == SRC_BLE ? !bleConnected : !desktopLinked()) { reject("not_connected"); return; }
+    if (chkActive)                  { reject("checking");       return; }
+    readKey(); scanContinuity();
+    if (!keyOn)                     { reject("key_off");        return; }
+    if (testMode) {
+      if (src != SRC_NET)           { reject("test_mode");      return; }   // desktop only
+      if (contMask)                 { rejectMatch(contMask);    return; }   // something is connected
+      testModeAt = millis();
+    } else if (!contMask)           { reject("no_continuity");  return; }
+    snprintf(armToken, sizeof(armToken), "%06lu", (unsigned long)(esp_random() % 1000000UL));
+    setState(State::ARMED);
+    owner = src;
+    firedMask = 0; pfWatch = pfOpen = pfStuck = 0;
+    lastActivity = lastHeartbeat = millis();
+    sendEvent("armed", "token", armToken);
+    lcdNote("Armed by ", srcName(src));
+    return;
+  }
+
+  if (strcmp(cmd, "TESTMODE 1") == 0) {
+    if (src != SRC_NET)             { reject("test_mode");      return; }
+    if (state != State::SAFE)       { reject("not_safe_state"); return; }
+    if (chkActive)                  { reject("checking");       return; }
+    readKey();
+    if (!keyOn)                     { reject("key_off");        return; }   // can't prove "open" without sense voltage
+    scanContinuity();
+    if (contMask)                   { rejectMatch(contMask);    return; }
+    setTestMode(true, "user");
+    return;
+  }
+
+  if (strncmp(cmd, "CD ", 3) == 0) {
+    char tok[8] = {0}; unsigned long cd = 0, mask = 0;
+    if (sscanf(cmd + 3, "%7s %lu %lu", tok, &cd, &mask) != 3) { reject("bad_cd"); return; }
+    if (state != State::ARMED)                    { reject("not_armed"); return; }
+    if (strcmp(tok, armToken) != 0)               { disarm("bad_token"); return; }
+    if (!mask || (mask >> NUM_CHANNELS))          { reject("bad_channel"); return; }
+    showCount = 0;
+    for (int i = 0; i < NUM_CHANNELS; i++)
+      if (mask & (1UL << i)) show[showCount++] = { 0, (uint8_t)(i + 1) };
+    showLoaded = true;
+    lastActivity = millis();
+    startCountdown(cd);
+    if (state != State::COUNTDOWN) { showCount = 0; showLoaded = false; }
+    return;
+  }
+
+  if (strncmp(cmd, "FIRE ", 5) == 0) {
+    char tok[8] = {0}; int ch = 0;
+    if (sscanf(cmd + 5, "%7s %d", tok, &ch) != 2) { reject("bad_fire"); return; }
+    if (state != State::ARMED)                    { reject("not_armed"); return; }
+    if (strcmp(tok, armToken) != 0)               { disarm("bad_token"); return; }
+    if (ch < 1 || ch > NUM_CHANNELS)              { reject("bad_channel"); return; }
+    readKey(); scanContinuity();
+    if (!keyOn)                                   { disarm("key_off"); return; }
+    if (testMode) {
+      if (contMask)                               { matchDetected(contMask); return; }
+      testModeAt = millis();
+    } else if (!(contMask & (1UL << (ch - 1))))   { reject("no_continuity"); return; }
+    if ((outMask | pendingMask) & (1UL << (ch - 1))) { reject("already_firing"); return; }
+    requestFire(ch, -1);
+    lastActivity = millis();
+    return;
+  }
+
+  reject("unknown_command");
+}
+
+// ============================== RADIO =======================================
+// Runs in the Wi-Fi task: copy the frame and get out. Everything else is in loop().
+static void onRecv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+  if (len <= 0 || len > 250) return;
+  RxItem it;
+  memcpy(it.mac, info->src_addr, 6);
+  it.rssi = info->rx_ctrl ? info->rx_ctrl->rssi : 0;
+  it.len = (uint8_t)len;
+  it.atMs = millis();
+  memcpy(it.data, data, len);
+  xQueueSend(rxQueue, &it, 0);
+}
+
+static void linkDown() {
+  if (linked) {
+    linked = false;
+    lcdNote("2.4GHz: ", loraAlive() ? "lost, LoRa on" : "lost");
+  }
+  linked = false;
+  obCount = 0; obHead = 0;
+  myNonce = pnNewNonce();          // old frames can never be accepted again
+  masterRunning = false;
+}
+
+static void applyBeacon(const PnBeacon& b, uint32_t atMs) {
+  lastBeaconAt = atMs;
+  masterRunning = b.running;
+  if (!b.running || owner != SRC_NET || !(state == State::COUNTDOWN || state == State::SHOW)) return;
+  const int32_t local = (int32_t)(atMs - showT0);
+  const int32_t err = (b.masterMs + SYNC_LATENCY_MS) - local;    // + = master is ahead of us
+  lastSyncErr = err;
+  if (state == State::COUNTDOWN) {
+    showT0 -= err;                 // countdown: take the master clock exactly
+    synced = true;
+    return;
+  }
+  if (err > SYNC_JUMP_MS || err < -SYNC_JUMP_MS) return;           // nonsense: keep own clock
+  int32_t c = err / 4;
+  if (c >  SYNC_SLEW_MAX_MS) c =  SYNC_SLEW_MAX_MS;
+  if (c < -SYNC_SLEW_MAX_MS) c = -SYNC_SLEW_MAX_MS;
+  showT0 -= c;
+  synced = true;
+}
+
+static void processRadio() {
+  RxItem it;
+  while (xQueueReceive(rxQueue, &it, 0) == pdTRUE) {
+    PnHdr h; const uint8_t* p;
+    if (!linked) {
+      // Only a JOIN for us, MAC'd with our current nonce, gets us linked.
+      if (!pnVerify(it.data, it.len, myNonce, h, p)) continue;
+      if (h.type != PN_JOIN || h.box != BOX_NUMBER || h.len != sizeof(PnJoin)) continue;
+      PnJoin j; memcpy(&j, p, sizeof(j));
+      memcpy(condMac, it.mac, 6);
+      pnAddPeer(condMac);
+      condNonce = j.nonce;
+      rxCtr = h.ctr; txCtr = 0; lastExecSeq = 0;
+      linked = true; lastLinkRx = it.atMs; linkRssi = it.rssi;
+      lcdNote("2.4GHz: ", "PC linked");
+      sendStatus();
+      continue;
+    }
+    if (memcmp(it.mac, condMac, 6) != 0) continue;
+    if (!pnVerify(it.data, it.len, myNonce, h, p)) continue;
+    if (h.box != BOX_NUMBER || h.ctr <= rxCtr) continue;   // not ours, or a replay
+    rxCtr = h.ctr;
+    lastLinkRx = it.atMs;
+    linkRssi = it.rssi;
+    switch (h.type) {
+      case PN_TEXT: {
+        if (h.seq) pnSend(condMac, PN_ACK, BOX_NUMBER, ++txCtr, h.seq, nullptr, 0, condNonce);
+        if (h.seq && h.seq == lastExecSeq) break;            // a retry we already ran
+        if (h.seq) { lastExecSeq = h.seq; lastRejectCode = 0; lastMissing = 0; }
+        Cmd c = {};
+        c.src = SRC_NET;
+        memcpy(c.text, p, h.len < sizeof(c.text) - 1 ? h.len : sizeof(c.text) - 1);
+        xQueueSend(cmdQueue, &c, 0);
+        break;
+      }
+      case PN_BEACON:
+        if (h.len == sizeof(PnBeacon)) { PnBeacon b; memcpy(&b, p, sizeof(b)); applyBeacon(b, it.atMs); }
+        break;
+      case PN_ACK:
+        onAck(h.seq);
+        break;
+      default: break;
+    }
+  }
+  const uint32_t now = millis();
+  if (linked && now - lastLinkRx > LINK_TIMEOUT_MS) linkDown();
+  if (!linked && now - lastHello > HELLO_INTERVAL_MS) {
+    lastHello = now;
+    PnHello hello = { myNonce, (uint8_t)FW_VERSION, (uint8_t)NUM_CHANNELS };
+    pnSend(PN_BROADCAST, PN_HELLO, BOX_NUMBER, 0, 0, &hello, sizeof(hello), 0);
+  }
+  serviceOutbox();
+}
+
+static bool desktopLinked() { return linked || loraAlive(); }
+
+// ============================== LoRa BACKUP ==================================
+#if PN_HAS_LORA
+static void loraReply(uint32_t chal, uint16_t seq) {
+  PnLReply r = {};
+  loraNonce = pnNewNonce();
+  r.nextNonce = loraNonce;
+  r.seqDone = lastExecSeq;
+  r.result = lastRejectCode;
+  r.state = (uint8_t)state;
+  r.flags = (keyOn ? 1 : 0) | (showLoaded ? 2 : 0) | (bleConnected ? 4 : 0) | (testMode ? 8 : 0) | (chkActive ? 16 : 0);
+  r.ch = NUM_CHANNELS;
+  r.vbat_cV = (uint16_t)(vKey * 100.0f + 0.5f);
+  r.cont = (uint16_t)contMask; r.fired = (uint16_t)firedMask; r.missing = (uint16_t)lastMissing;
+  if (state == State::ARMED) {
+    uint32_t idle = millis() - lastActivity;
+    r.armLeftS = idle < ARM_IDLE_TIMEOUT_MS ? (ARM_IDLE_TIMEOUT_MS - idle) / 1000 : 0;
+  }
+  r.own = (uint8_t)owner; r.fw = FW_VERSION;
+  r.token = (state != State::SAFE && owner == SRC_NET) ? (uint32_t)atol(armToken) : 0;
+  r.disarmCode = lastDisarmCode;
+  r.showN = showCount; r.next = showNext; r.q = __builtin_popcount(pendingMask);
+  r.showDur = showDurationMs(); r.crc = showLoaded ? showCrc() : 0;
+  r.showMs = (state == State::COUNTDOWN || state == State::SHOW) ? (int32_t)(millis() - showT0) : 0;
+  r.sy = (int16_t)(synced ? lastSyncErr : 0);
+  r.pfOpen = (uint16_t)pfOpen; r.pfStuck = (uint16_t)pfStuck;
+  r.bat_cV = vBat < 0 ? -1 : (int16_t)(vBat * 100.0f + 0.5f); r.batPct = (int8_t)batPct;
+  uint8_t buf[250];
+  const int n = pnBuild(buf, PN_LREPLY, BOX_NUMBER, 0, seq, &r, sizeof(r), chal);
+  pnLoraSend(buf, n);
+}
+
+static void processLora() {
+  uint8_t buf[250]; int len = 0; uint32_t atMs = 0; int8_t rssi = 0, snr = 0;
+  if (pnLoraPoll(buf, len, atMs, rssi, snr) != 2) return;
+  PnHdr h; const uint8_t* p;
+  if (len < (int)sizeof(PnHdr) || buf[3] != BOX_NUMBER) return;          // not for us
+  if (buf[2] == PN_LHELLO) {
+    if (!pnVerify(buf, len, 0, h, p) || h.len != 4) return;
+    uint32_t chal; memcpy(&chal, p, 4);
+    loraReply(chal, 0);                                                    // hands out a fresh nonce
+    return;
+  }
+  if (buf[2] != PN_LREQ || loraNonce == 0) return;
+  if (!pnVerify(buf, len, loraNonce, h, p) || h.len < sizeof(PnLReq)) return;   // stale or forged
+  PnLReq q; memcpy(&q, p, sizeof(q));
+  const bool first = !loraAlive();
+  loraSeen = true; lastLoraRx = atMs; loraRssi = rssi;
+  if (first) lcdNote("LoRa: ", "PC linked");
+  // The request doubles as a clock beacon: it left the PyroLink at masterMs and
+  // finished arriving one time-on-air later.
+  PnBeacon b = { q.running, (int32_t)(q.masterMs + (int32_t)pnLoraToaMs(len)), q.hostAlive };
+  applyBeacon(b, atMs);
+  // ...and as the desktop's heartbeat while the PyroLink still hears the PC.
+  if (q.hostAlive && owner == SRC_NET) lastHeartbeat = millis();
+  const int textLen = h.len - (int)sizeof(PnLReq);
+  if (h.seq && h.seq != lastExecSeq && textLen > 0) {
+    char text[64] = {0};
+    memcpy(text, p + sizeof(PnLReq), textLen < 63 ? textLen : 63);
+    lastExecSeq = h.seq;                          // shared with ESP-NOW: never runs twice
+    lastRejectCode = 0; lastMissing = 0;
+    handleCommand(text, SRC_NET);                 // LoRa and ESP-NOW are both "the desktop"
+  }
+  loraReply(q.chal, h.seq);
+}
+#else
+static void processLora() {}
+#endif
+
+static void setupRadio() {
+  myNonce = pnNewNonce();
+  if (!pnBegin()) { Serial.println("{\"t\":\"evt\",\"evt\":\"radio_failed\"}"); return; }
+  esp_now_register_recv_cb(onRecv);
+#if PN_HAS_LORA
+  // Always listening on LoRa; it only ever transmits to answer the PyroLink.
+  if (!pnLoraBegin()) Serial.println("{\"t\":\"evt\",\"evt\":\"lora_failed\"}");
+#endif
+}
+
+// ============================== BLE (phone) =================================
+class ServerCB : public BLEServerCallbacks {
+  void onConnect(BLEServer*) override { bleConnected = true; }
+  void onDisconnect(BLEServer*) override { bleConnected = false; bleJustDisconnect = true; }
+};
+
+class RxCB : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* c) override {
+    Cmd cmd = {};
+    cmd.src = SRC_BLE;
+    strncpy(cmd.text, c->getValue().c_str(), sizeof(cmd.text) - 1);
+    xQueueSend(cmdQueue, &cmd, 0);
+  }
+};
+
+static void setupBLE() {
+  BLEDevice::init(DEVICE_NAME);
+  BLEDevice::setMTU(247);
+
+  BLESecurity* sec = new BLESecurity();
+  sec->setPassKey(true, BLE_PASSKEY);
+  sec->setCapability(ESP_IO_CAP_OUT);
+  sec->setAuthenticationMode(true, true, true);
+  sec->setForceAuthentication(true);
+
+  server = BLEDevice::createServer();
+  server->setCallbacks(new ServerCB());
+  BLEService* svc = server->createService(SERVICE_UUID);
+
+  txChar = svc->createCharacteristic(TX_UUID, BLECharacteristic::PROPERTY_NOTIFY |
+                                              BLECharacteristic::PROPERTY_READ);
+  txChar->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM);
+  BLE2902* cccd = new BLE2902();
+  cccd->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
+  txChar->addDescriptor(cccd);
+
+  BLECharacteristic* rxChar = svc->createCharacteristic(RX_UUID, BLECharacteristic::PROPERTY_WRITE);
+  rxChar->setAccessPermissions(ESP_GATT_PERM_WRITE_ENC_MITM);
+  rxChar->setCallbacks(new RxCB());
+  svc->start();
+
+  BLEAdvertising* adv = BLEDevice::getAdvertising();
+  adv->addServiceUUID(SERVICE_UUID);
+  adv->setScanResponse(true);
+  BLEDevice::startAdvertising();
+}
+
+static void setupWatchdog() {
+  esp_task_wdt_config_t cfg = { .timeout_ms = WDT_TIMEOUT_S * 1000, .idle_core_mask = 0, .trigger_panic = true };
+  esp_task_wdt_reconfigure(&cfg);
+  esp_task_wdt_add(NULL);
+}
+
+// ============================== DISPLAY =====================================
+static char     lcdMsg[26] = {0};
+static uint32_t lcdMsgAt = 0;
+static void lcdNote(const char* prefix, const char* text) {
+  snprintf(lcdMsg, sizeof(lcdMsg), "%s%s", prefix, text);
+  lcdMsgAt = millis();
+}
+
+#if HAS_OLED
+#include <Wire.h>
+#include <U8g2lib.h>
+
+static U8G2_SSD1306_128X64_NONAME_F_HW_I2C oled(U8G2_R0, RST_OLED, SCL_OLED, SDA_OLED);
+static uint8_t  page = 0;
+static uint32_t lastDraw = 0;
+static bool     btnWasDown = false;
+static uint32_t btnChangedAt = 0;
+constexpr uint32_t DRAW_INTERVAL_MS = 150;
+
+static void displayBegin() {
+  pinMode(Vext, OUTPUT);
+  digitalWrite(Vext, LOW);
+  delay(50);
+  oled.begin();
+  oled.setBusClock(400000);
+  oled.clearBuffer();
+  oled.setFont(u8g2_font_helvB10_tr);
+  oled.drawStr(0, 14, "PyroIgniter");
+  oled.setFont(u8g2_font_6x10_tr);
+  oled.drawStr(0, 30, "Firmware " FW_RELEASE);
+  char l[28]; snprintf(l, sizeof(l), "Box %u  BLE + 2.4G ch%d", BOX_NUMBER, PN_WIFI_CHANNEL);
+  oled.drawStr(0, 42, l);
+  oled.drawStr(0, 58, "Starting up...");
+  oled.sendBuffer();
+}
+
+static const char* channelWord(int i) {
+  if (pfStuck & (1UL << i))   return "FIRED?";
+  if (firedMask & (1UL << i)) return "FIRED";
+  if (outMask & (1UL << i))   return "PULSE";
+  return (contMask & (1UL << i)) ? "OK" : "open";
+}
+
+/** Battery icon + voltage + %, e.g. [|||]12.6V 92%. "BAT --" when it can't be measured (key out, no sense divider). */
+static void drawBattery(int x, int y) {
+  oled.setFont(u8g2_font_6x10_tr);
+  const bool blinkOff = batteryLow() && (millis() / 400) % 2;
+  oled.drawFrame(x, y, 16, 8); oled.drawBox(x + 16, y + 2, 2, 4);
+  if (batPct >= 0 && !blinkOff) { const int w = (batPct * 14 + 50) / 100; if (w > 0) oled.drawBox(x + 1, y + 1, w, 6); }
+  char t[16];
+  if (vBat < 0) snprintf(t, sizeof(t), "BAT --");
+  else snprintf(t, sizeof(t), "%.1fV %d%%", vBat, batPct);
+  oled.drawStr(x + 21, y + 8, t);
+}
+
+static void drawHeader(const char* title, bool live) {
+  if (batteryLow() && !live && (millis() / 1000) % 3 == 0) title = "LOW BAT";
+  const bool blink = (millis() / 300) % 2;
+  if (live && blink) { oled.drawBox(0, 0, 128, 13); oled.setDrawColor(0); }
+  oled.setFont(u8g2_font_6x10_tr);
+  char l[10]; snprintf(l, sizeof(l), "BOX %u", BOX_NUMBER);
+  oled.drawStr(2, 10, l);
+  oled.drawStr(128 - 2 - oled.getStrWidth(title), 10, title);
+  oled.setDrawColor(1);
+  if (!live) oled.drawHLine(0, 13, 128);
+}
+
+static void drawShowClock() {
+  const long t = (long)(millis() - showT0);
+  char big[16];
+  if (t < 0) {
+    const long s = (-t + 999) / 1000;
+    if (s >= 60) snprintf(big, sizeof(big), "T-%ld:%02ld", s / 60, s % 60);
+    else         snprintf(big, sizeof(big), "T-%ld", s);
+  }
+  else snprintf(big, sizeof(big), "T+%ld.%ld", t / 1000, (t % 1000) / 100);
+  drawHeader(state == State::COUNTDOWN ? "COUNTDOWN" : "SHOW", true);
+  oled.setFont(u8g2_font_logisoso22_tr);
+  oled.drawStr((128 - oled.getStrWidth(big)) / 2, 42, big);
+  oled.setFont(u8g2_font_6x10_tr);
+  char line[32];
+  if (pendingMask)
+    snprintf(line, sizeof(line), "Fuse guard: %d queued", __builtin_popcount(pendingMask));
+  else if (owner != SRC_NET)
+    snprintf(line, sizeof(line), "Cue %u/%u  next CH%u", showNext, showCount,
+             showNext < showCount ? show[showNext].ch : 0);
+  else if (!masterRunning || millis() - lastBeaconAt > 500)
+    snprintf(line, sizeof(line), "Cue %u/%u  OWN CLOCK", showNext, showCount);
+  else
+    snprintf(line, sizeof(line), "Cue %u/%u sync %+ldms", showNext, showCount, (long)lastSyncErr);
+  oled.drawStr(0, 60, line);
+}
+
+static void drawStatusPage() {
+  char line[32];
+  if (state == State::ARMED) {
+    uint32_t idle = millis() - lastActivity;
+    uint32_t left = idle < ARM_IDLE_TIMEOUT_MS ? (ARM_IDLE_TIMEOUT_MS - idle + 999) / 1000 : 0;
+    snprintf(line, sizeof(line), testMode ? "TEST ARMED %lus" : "ARMED %lus", (unsigned long)left);
+    drawHeader(line, true);
+  } else {
+    drawHeader(chkActive ? "KEY CHECK" : testMode ? "SAFE  TEST" : "SAFE", false);
+  }
+  oled.setFont(u8g2_font_6x10_tr);
+  if (linked)           snprintf(line, sizeof(line), "%s  PC %d dBm", bleConnected ? "Phone" : "-----", linkRssi);
+  else if (loraAlive()) snprintf(line, sizeof(line), "%s  PC LoRa %d", bleConnected ? "Phone" : "-----", loraRssi);
+  else                  snprintf(line, sizeof(line), "%s  PC --", bleConnected ? "Phone" : "-----");
+  oled.drawStr(0, 25, line);
+  snprintf(line, sizeof(line), "Key %s", keyOn ? "IN" : "OUT");
+  oled.drawStr(0, 36, line);
+  drawBattery(44, 29);
+
+  const int w = 15, y = 39;
+  for (int i = 0; i < NUM_CHANNELS; i++) {
+    const int x = i * (w + 1);
+    char n[3]; snprintf(n, sizeof(n), "%d", i + 1);
+    if (firedMask & (1UL << i)) {
+      oled.drawFrame(x, y, w, 12);
+      oled.drawLine(x, y, x + w - 1, y + 11);
+      oled.drawLine(x, y + 11, x + w - 1, y);
+    } else if (contMask & (1UL << i)) {
+      oled.drawBox(x, y, w, 12);
+      oled.setDrawColor(0);
+      oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, y + 10, n);
+      oled.setDrawColor(1);
+    } else {
+      oled.drawFrame(x, y, w, 12);
+      oled.drawStr(x + (w - oled.getStrWidth(n)) / 2, y + 10, n);
+    }
+  }
+
+  if (lcdMsg[0] && millis() - lcdMsgAt < 8000) {
+    oled.drawStr(0, 63, lcdMsg);
+  } else if (showLoaded) {
+    uint32_t d = showDurationMs() / 1000;
+    snprintf(line, sizeof(line), "Show: %u cues %lu:%02lu", showCount,
+             (unsigned long)(d / 60), (unsigned long)(d % 60));
+    oled.drawStr(0, 63, line);
+  } else {
+    oled.drawStr(0, 63, "No show loaded");
+  }
+}
+
+static void drawChannelPage() {
+  drawHeader(state == State::ARMED ? "ARMED" : "CHANNELS", state == State::ARMED);
+  oled.setFont(u8g2_font_6x10_tr);
+  char line[24];
+  for (int i = 0; i < NUM_CHANNELS; i++) {
+    const int col = i / 4, row = i % 4;
+    snprintf(line, sizeof(line), "CH%d %s", i + 1, channelWord(i));
+    oled.drawStr(col * 66, 26 + row * 12, line);
+  }
+}
+
+static void displayUpdate() {
+  const uint32_t now = millis();
+  const bool down = digitalRead(PIN_BUTTON) == LOW;
+  if (down != btnWasDown && now - btnChangedAt > 40) {
+    btnWasDown = down; btnChangedAt = now;
+    if (down) { page = (page + 1) % 2; lastDraw = 0; }
+  }
+  if (now - lastDraw < DRAW_INTERVAL_MS) return;
+  if (state == State::SHOW && showNext < showCount) {
+    const long untilCue = (long)show[showNext].ms - (long)(now - showT0);
+    if (untilCue >= 0 && untilCue < 60) return;
+  }
+  lastDraw = now;
+  oled.clearBuffer();
+  if (state == State::COUNTDOWN || state == State::SHOW) drawShowClock();
+  else if (page == 1) drawChannelPage();
+  else drawStatusPage();
+  oled.sendBuffer();
+}
+#else
+static void displayBegin() {}
+static void displayUpdate() {}
+#endif
+
+// ============================== SETUP / LOOP ================================
+void setup() {
+  digitalWrite(PIN_SR_OE, HIGH);
+  pinMode(PIN_SR_OE, OUTPUT);
+  digitalWrite(PIN_SR_OE, HIGH);
+  pinMode(PIN_SR_DATA, OUTPUT);
+  pinMode(PIN_SR_CLK, OUTPUT);
+  pinMode(PIN_SR_LATCH, OUTPUT);
+  digitalWrite(PIN_SR_CLK, LOW);
+  allOutputsOff();
+
+  for (int p : {PIN_MUX_S0, PIN_MUX_S1, PIN_MUX_S2, PIN_MUX_S3}) if (p >= 0) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
+  pinMode(PIN_BUZZER, OUTPUT); buzzerSet(LOW);
+  pinMode(PIN_LED, OUTPUT);    digitalWrite(PIN_LED, LOW);
+
+  Serial.begin(115200);
+#if HAS_OLED
+  pinMode(PIN_BUTTON, INPUT_PULLUP);
+  displayBegin();
+#endif
+  analogReadResolution(12);
+  analogSetPinAttenuation(PIN_KEY, ADC_11db);
+  analogSetPinAttenuation(PIN_BAT, ADC_11db);
+  analogSetPinAttenuation(PIN_MUX_SIG, ADC_11db);
+
+  snprintf(DEVICE_NAME, sizeof(DEVICE_NAME), "PyroIgniter-%u", BOX_NUMBER);
+  cmdQueue = xQueueCreate(32, sizeof(Cmd));
+  rxQueue  = xQueueCreate(16, sizeof(RxItem));
+  setupRadio();
+  setupBLE();
+  setupWatchdog();
+  setState(State::SAFE);
+  Serial.println("{\"t\":\"evt\",\"evt\":\"boot\"}");
+}
+
+// Key-on channel check: one channel per step, a beep for each. Runs when the key goes
+// in (box SAFE); a new check runs every time the key is put back in.
+static void serviceKeyCheck(uint32_t now) {
+  if (keyOn && !keyWasOn) { keyOnAt = now; chkDone = false; }
+  if (!keyOn && keyWasOn) {
+    if (chkActive) { chkActive = false; beepUntil = 0; buzzerTone(0); }
+    setTestMode(false, "key_off");
+  }
+  keyWasOn = keyOn;
+  if (keyOn && !chkDone && !chkActive && state == State::SAFE && now - keyOnAt >= CHECK_START_MS) {
+    chkActive = true; chkIdx = 0; chkMask = 0; chkNextAt = now;
+    lcdNote("Key in: ", "checking...");
+  }
+  if (!chkActive || (int32_t)(now - chkNextAt) < 0) return;
+  if (state != State::SAFE) { chkActive = false; return; }
+  if (chkIdx >= NUM_CHANNELS) {
+    chkActive = false; chkDone = true;
+    contMask = chkMask;
+    char b[96];
+    snprintf(b, sizeof(b), "{\"t\":\"evt\",\"evt\":\"cont_check\",\"mask\":%lu,\"ch\":%d}", (unsigned long)chkMask, NUM_CHANNELS);
+    notify(b);
+    snprintf(b, sizeof(b), "%d of %d OK", __builtin_popcount(chkMask), NUM_CHANNELS);
+    lcdNote("Check: ", b);
+    sendStatus();
+    return;
+  }
+  const bool ok = readChannel(chkIdx);
+  if (ok) chkMask |= 1UL << chkIdx;
+  beep(ok ? BEEP_OK_MS : BEEP_OPEN_MS, ok ? TONE_OK_HZ : TONE_OPEN_HZ);
+  char n[20]; snprintf(n, sizeof(n), "CH%d %s", chkIdx + 1, ok ? "OK" : "OPEN");
+  lcdNote("Check ", n);
+  chkIdx++;
+  chkNextAt = now + CHECK_STEP_MS;
+}
+
+void loop() {
+  esp_task_wdt_reset();
+  const uint32_t now = millis();
+
+  readKey();
+  updateOutputs();
+
+  serviceKeyCheck(now);
+  if (!chkActive && now - lastContScan >= CONT_SCAN_MS) { lastContScan = now; scanContinuity(); servicePostFire(now); }
+  if (beepUntil && (int32_t)(now - beepUntil) >= 0) { beepUntil = 0; buzzerTone(0); }
+  // No-match test: anything showing continuity, armed or not, ends the test (and disarms).
+  if (testMode && contMask) matchDetected(contMask);
+  if (testMode && state == State::SAFE && now - testModeAt > TEST_MODE_MAX_IDLE_MS) setTestMode(false, "timeout");
+
+  processRadio();
+  processLora();
+  Cmd cmd;
+  while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) handleCommand(cmd.text, cmd.src);
+
+  if (bleJustDisconnect) {
+    bleJustDisconnect = false;
+    if (state != State::SAFE && owner == SRC_BLE) disarm("disconnected");
+    delay(50);
+    BLEDevice::startAdvertising();
+  }
+
+  // Desktop-armed: stop if neither radio has heard the PyroLink (v3: lost Bluetooth link).
+  if (state != State::SAFE && owner == SRC_NET && !desktopLinked()) disarm("link_lost");
+
+  if (state != State::SAFE) {
+    if (!keyOn)                                          disarm("key_off");
+    else if (millis() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) disarm("heartbeat");
+  }
+
+  switch (state) {
+    case State::SAFE:
+      if (!beepUntil) buzzerSet(LOW);
+      digitalWrite(PIN_LED, (linked || bleConnected) ? HIGH : ((now / 1000) % 2));
+      break;
+
+    case State::ARMED: {
+      if (now - lastActivity > ARM_IDLE_TIMEOUT_MS) { disarm("timeout"); break; }
+      // test mode: double chirp every second instead of the fast armed beep
+      bool on = testMode ? ((now % 1000) < 60 || ((now % 1000) > 160 && (now % 1000) < 220)) : (now / 150) % 2;
+      buzzerSet(on);
+      digitalWrite(PIN_LED, on);
+      break;
+    }
+
+    case State::COUNTDOWN: {
+      const uint32_t n2 = millis();
+      if ((int32_t)(n2 - showT0) >= 0) {
+        setState(State::SHOW);
+        sendEvent("show_started");
+        break;
+      }
+      uint32_t left = showT0 - n2;
+      uint32_t sec = left / 1000;
+      if (sec != lastBeepSec) lastBeepSec = sec;
+      bool on = left < 10000 ? (left % 1000) > 800 : (left % 10000) > 9880;
+      buzzerSet(on);
+      digitalWrite(PIN_LED, on);
+      break;
+    }
+
+    case State::SHOW: {
+      if (state != State::SHOW) break;
+      // Signed: clock sync can move T=0 a few ms after we entered SHOW.
+      const int32_t t = (int32_t)(millis() - showT0);
+      while (t >= 0 && state == State::SHOW && showNext < showCount && show[showNext].ms <= (uint32_t)t) {
+        requestFire(show[showNext].ch, showNext);   // regardless of continuity (cut leads)
+        showNext++;
+      }
+      digitalWrite(PIN_LED, HIGH);
+      buzzerSet(LOW);
+      if (showNext >= showCount && !outMask && !pendingMask) {
+        sendEvent("show_complete");
+        disarm("show_complete");
+      }
+      break;
+    }
+  }
+
+  if (now - lastStatus >= STATUS_INTERVAL_MS) { lastStatus = now; readBattery(); sendStatus(); }
+  static uint32_t lastInfo = 0;
+  if (now - lastInfo >= INFO_INTERVAL_MS || !lastInfo) { lastInfo = now ? now : 1; sendInfo(); }
+  displayUpdate();
+  delay(2);
+}

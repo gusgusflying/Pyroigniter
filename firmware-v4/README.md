@@ -1,0 +1,124 @@
+# PyroIgniter box firmware v4.3: Bluetooth + 2.4 GHz (+ LoRa backup)
+
+> **v4.3 adds:** a firing-battery readout on the OLED and in both apps (volts and charge %, LOW BAT warning), and it reads with the arm key out if you fit the two-resistor sense divider below.
+
+> **v4.2 adds:** a post-fire continuity check on every real pulse, an `info` line (box number, board, release, LoRa support) for the desktop app and its firmware updater, and `PyroConfig.h` support so the desktop app can build and flash boxes itself.
+
+The v3 box with a second radio link. The hardware and wiring are **unchanged from v3**: same pins, same boards, see `firmware/README.md`.
+
+| Link | Who uses it | How |
+|---|---|---|
+| Bluetooth LE | **Phone app (unchanged)** | Exactly like v3: passkey pairing, the same commands |
+| 2.4 GHz ESP-NOW | **Desktop app** | Through a **PyroLink** USB radio (`firmware-link/`) |
+
+Both links carry the **same v3 text protocol**, so the phone and desktop see the same box.
+
+## Key-on channel check
+- **Nothing measured with the key out.** No mux switching and no sense readings happen while the arm key is out.
+- **Each channel checked in turn.** About 0.4 s after the key goes in, the box checks every channel one at a time, about 0.8 s apart:
+  - **Continuity:** a short chirp (80 ms).
+  - **Open channel:** a long error tone (500 ms).
+- **The OLED shows each result** ("Check CH3 OK" / "CH4 OPEN") and then a summary ("6 of 8 OK"). The app gets the result as `cont_check`.
+- **Arming waits.** ARM and test mode are refused with `checking` until the sequence finishes.
+- **It repeats every time the key goes back in.**
+- **Passive piezo?** With a passive piezo instead of an active buzzer, set `BUZZER_IS_PASSIVE = true`. The chirp and the error tone then also get different pitches (2.7 kHz / 400 Hz).
+
+## No-match test mode
+`TESTMODE 1` (desktop only) puts the box into a mode for energizing outputs with **nothing connected**:
+- **Refused unless everything reads open.** The box refuses (`match_detected`, with the mask) unless the key is in and **every** channel reads open.
+- **Arming is reversed.** ARM needs every channel open instead of at least one with continuity.
+- **Re-checked before every pulse.** Every FIRE and every show cue re-scans all channels just before the pulse.
+- **Any continuity stops everything.** Continuity on any channel, armed or not, means disarm + `match_detected` + test mode off + a long tone.
+- **It ends on its own.** `TESTMODE 0`, key out, reboot, or 15 min unused.
+- **Status fields.** `"tm":1` while in test mode, `"ck":1` while the key-on check runs.
+
+## Battery readout (v4.3)
+**On the OLED:** the status page shows a battery icon, volts and % next to the key state, e.g. `Key OUT  [|||] 12.6V 92%`. Below 20 % the icon blinks and the header flashes **LOW BAT**.
+
+**In the apps:** the same reading appears on each box card (desktop and phone), the desktop Player's box list, and as a one-time "battery low" warning.
+
+**Where the reading comes from:**
+- **With the sense divider (recommended):** the battery is read all the time, key in or out.
+  - Wire 100 kΩ from the battery + (*before* the arm key: the BAT_IN/VBAT side, after the fuse) to the sense pin, and 20 kΩ from the sense pin to GND. That's the same values as the key-sense divider.
+  - Sense pin: **GPIO7** on the Heltec V3, **GPIO36 (VP)** on the DevKit. On the FB-8 PCB, solder the two resistors from the VBAT side of Q1 to the GPIO36 pad (fly-wire). The next PCB revision should add them.
+  - A 15 V max input gives 2.5 V at the pin, which is safe.
+- **Without it:** the box falls back to the key-sense voltage, so the battery only reads while the key is in. Otherwise it shows `BAT --`.
+- The box tells the apps which way it's reading (`"bs"` in the info line).
+
+**Battery type:** set `BATTERY_TYPE` near the top of the sketch: `SLA_12V` (default), `LIFEPO4_4S` or `LIPO_3S`. The % comes from that chemistry's resting-voltage curve.
+- **It's only a guide under load:** readings taken during a pulse are skipped and the value is smoothed.
+- **12 V SLA:** 12.7 V ≈ 100 %, 12.1 V ≈ 50 %, 11.7 V ≈ 20 % (LOW). Below about 11.5 V, recharge before a show.
+
+**Protocol:**
+- Status: `"bat"` is volts, or -1 when it can't be read.
+- Info line: `"bp"` is the %, `"bt"` the battery type, `"bs"` whether the sense divider is fitted.
+- LoRa reply: `bat_cV`, `batPct`. PyroLink 1.3 accepts the shorter replies from 4.1 / 4.2 boxes.
+
+## Post-fire continuity check (v4.2)
+After every **real** pulse (not in no-match test mode) the box watches that channel:
+- **When:** from 0.25 s after the 0.5 s pulse ends, on every 100 ms continuity scan, for up to 1.5 s.
+- **`open`:** two open readings in a row. The bridgewire burned through, so the match fired (**confirmed**).
+- **`closed`:** still continuity at the end of the window.
+- **`unknown`:** the key came out, so there was no sense voltage.
+- **Reporting:** the result goes out as `{"evt":"fire_check","ch":n,"res":"open|closed|unknown"}`. It's repeated as masks in the `info` line (`pfo`/`pfs`) and in the LoRa reply, so a lost event is recovered. The OLED channel page shows `FIRED?` for a channel that stayed closed.
+- **The box only reports.** MJG matches (and e-matches in general) are designed to be fired in series, and many stay closed after a good ignition. Firing-system users regularly see fired cues still showing continuity. A dud usually stays closed too, so "closed" can't tell a good shot from a bad one. The desktop decides what "closed" means: a warning by default, or a FAIL with the strict rule on.
+- **Strict rule:** the desktop sends `SHOW ABORT FIRECHK` to the box that failed. The box disarms with reason `fire_check` and the other boxes keep running.
+
+## Info line, board type and LoRa support (v4.2)
+Every 3 s (and at boot) the box sends, on every link and on USB serial:
+```json
+{"t":"info","dev":"box","box":3,"hw":"heltec_v3","ver":"4.2.0","fw":4,"ch":8,"lora":1,"pfo":0,"pfs":0}
+```
+- **`lora`** is 1 only on a Heltec V3 whose LoRa radio started. DevKit boxes send 0, and the PyroLink then **never** moves that box to LoRa.
+- **`ver`** is what the desktop's firmware updater compares against the firmware it carries. Boxes older than 4.2 send no info line, so the app reports them as "older than 4.2".
+- It's a separate line because status must stay inside one 227-byte ESP-NOW frame.
+
+## One controller at a time
+Whichever link **ARMs** the box owns it until it's SAFE again:
+- The other link can still make it safe: **DISARM** and **SHOW ABORT** always work.
+- Anything else from the other link is refused with `other_controller`. The desktop shows "being controlled from the phone".
+- Only the owner's PINGs count as the heartbeat, and losing the owner's link disarms the box.
+
+## Music sync (desktop shows)
+The PyroLink beacons a master show clock 20× a second, and that clock follows the music on the PC.
+- **Countdown:** the box snaps to the master clock.
+- **Show:** it slews toward it, at most 20 ms per beacon, so cues never jump.
+- **Timing check:** every status carries `"sy"`, the box's last error in ms. The OLED shows it too (`sync +3ms`).
+- **If beacons stop:** the box keeps running on its own crystal (`OWN CLOCK` on the OLED).
+- **If the whole 2.4 GHz link is silent for 1.5 s:** a desktop-run show stops, just like a lost Bluetooth link in v3.
+
+Phone-run shows behave exactly like v3: the box runs on its own clock and ignores beacons.
+
+## LoRa backup (Heltec boxes)
+A Heltec box always listens on 915 MHz LoRa and only transmits to answer the PyroLink. That happens when the desktop's LoRa backup takes over this box because its ESP-NOW dropped or went weak, or as a quick check every 2 s in Auto mode.
+- **Same commands and safety rules.** LoRa requests carry the same v3 commands under the same rules. LoRa counts as the same desktop controller, so ownership doesn't change when the radio does.
+- **Heartbeat and timing.** Each request is also the heartbeat and a clock beacon, corrected for its time on air.
+- **Replay protection.** Every request must be signed with a one-time number the box handed out in its last answer, so old requests can't be replayed.
+- **When a desktop-armed box disarms.** It stays armed while **either** radio hears the PyroLink, and disarms when both have been silent (ESP-NOW 1.5 s and LoRa 3.5 s).
+- **Antenna first.** Attach the 915 MHz antenna before the backup is turned on.
+- **DevKit boxes** have no LoRa and stay on ESP-NOW.
+
+## Before flashing each box
+**Easiest:** use the desktop app (Fire panel → Firmware). It writes `PyroConfig.h` with the box number, passkey, channel count, network key and Wi-Fi channel, then compiles and uploads. From the Arduino IDE, edit these instead:
+```cpp
+constexpr uint8_t  BOX_NUMBER  = 2;        // 1, 2, 3 …: Bluetooth name becomes "PyroIgniter-2"
+constexpr uint32_t BLE_PASSKEY = 482913;   // change it
+```
+In `PyroNet.h`, set `PN_KEY` and `PN_WIFI_CHANNEL`. They must be identical on every box and on the PyroLink.
+
+**Build:** esp32 core **3.3.x** (not 4.x).
+- **Heltec WiFi LoRa 32(V3):** needs the U8g2 and RadioLib libraries; fits as-is (36 % of flash).
+- **ESP32 Dev Module:** Tools → Partition Scheme → **"Huge APP (3MB No OTA)"**. Bluetooth + Wi-Fi together don't fit the default 1.3 MB.
+
+## Status JSON additions (v3 apps ignore them)
+`"fw":4`, `"sy"`: last sync error in ms, `"own"`: 0 none / 1 phone / 2 desktop. `show_loaded` adds `"crc"`, a CRC-32 of the sorted `ch@ms;` list, which the desktop checks against its own plan. New events: `fire_check` (above). New line type: `info` (above).
+
+## Bench test (add to the v3 list)
+1. Key in: listen for one chirp per connected channel and a long tone per open one; arming is refused until it finishes.
+1. Phone arms the box, then the desktop tries to arm it → refused (`other_controller`). Desktop DISARM → the box goes SAFE.
+2. Desktop dry show with bulbs on 2 boxes plus music. Watch the Player's timing check: `sync` should sit within a few ms.
+3. During a desktop show, unplug the PyroLink's USB → every box stops within 3 s.
+4. During a desktop show, power off the PyroLink → every box stops within 1.5 s.
+5. Press the PyroLink's PRG/BOOT button mid-countdown → every box aborts.
+8. **No-match test:** with nothing connected, put a **100k resistor across the channel's terminals** and clip the meter (DC volts) across that resistor. Start test mode. The box still reads the channel as open: anything above about 30k does. Hold-fire the channel. The meter shows about 5.5 V idle, jumping to battery voltage (~12 V) for 0.5 s. A meter alone without the resistor reads ~battery voltage all the time, because the sense divider holds the B terminal near ground. **Never use ohms or continuity mode on a live channel.** Then clip a 10 Ω–1 kΩ resistor onto any channel: the box must immediately disarm and leave test mode.
+9. **Post-fire check:** fire a real match (or a 1 A fast-blow fuse as a stand-in) on one channel. The log shows "continuity lost: confirmed", or "still shows continuity" if it stayed closed. With a plain resistor on a channel the result must be `closed`.

@@ -1,0 +1,22 @@
+# Signing keys and machine-specific files: never publish
+keystore/
+*.jks
+*.keystore
+keystore.properties
+local.properties
+PyroConfig.h
+*.pem
+*.p12
+.env
+
+# Build output
+build/
+.gradle/
+.kotlin/
+out/
+*.kicad_pcb
+*_parts.json
+*.class
+.idea/
+*.iml
+.DS_Store

@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# Signing key: keep it, back it up, never publish it (anyone with it could sign "updates")
+keystore/
