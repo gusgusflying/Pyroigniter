@@ -1,7 +1,7 @@
 {
-  "version": "3.14",
-  "versionCode": 19,
-  "apk": "apk/PyroIgniter-v3.14.apk",
-  "size": 7057448,
-  "notes": "PyroIgniter phone app 3.14\n\n- Dry run: turning it off always works, even during a pretend show (the pretend show stops).\n- Box firmware 4.6.1 (update from the desktop app): the phone stays connected and stops asking to pair again while a PyroLink is running. To clear old pairings, hold PRG / BOOT on the box 5 s while SAFE.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.15",
+  "versionCode": 20,
+  "apk": "apk/PyroIgniter-v3.15.apk",
+  "size": 7073832,
+  "notes": "PyroIgniter phone app 3.15\n\n- Start-up splash: the firework burst, then the name. Tap to skip.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

@@ -1,8 +1,8 @@
 {
-  "version": "2.5.0",
-  "file": "desktop-updates/PyroIgniter-update-2.5.0.pyroupdate",
-  "size": 1271138,
-  "sha256": "b0ee75ede3c59549e4c85d0d5327c15fdf155d4260589bfb82ff1b9224e6eae0",
+  "version": "2.5.1",
+  "file": "desktop-updates/PyroIgniter-update-2.5.1.pyroupdate",
+  "size": 1293285,
+  "sha256": "642714ecc30c1d535663cab11bf1eb50c62473eed15e106e66dfc16b46538a0a",
   "deps": "3232b08b98999a28",
-  "notes": "Firmware updates over the radio: boxes on 4.7+ update through the PyroLink over ESP-NOW, no USB cable (Fire panel \u2192 Firmware \u2192 Update over radio). Carries box firmware 4.7.0 and PyroLink 1.5.0. First time: update the PyroLink by USB, then each box by USB once (DevKit boxes also get the two-slot flash layout); after that, radio updates."
+  "notes": "Start-up splash: the PyroIgniter firework burst, then the name. Click to skip. Also includes 2.5.0: firmware updates over the radio (box 4.7.0, PyroLink 1.5.0)."
 }

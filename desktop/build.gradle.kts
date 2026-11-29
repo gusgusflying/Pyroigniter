@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.gus.pyroigniter"
-val appVersion = "2.5.0"
+val appVersion = "2.5.1"
 version = appVersion
 
 // Bytecode for Java 17+, built with whatever JDK (17 or newer) runs Gradle.
@@ -147,6 +147,15 @@ tasks.register<JavaExec>("screenshots") {
     group = "verification"
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.gus.pyroigniter.desktop.ScreenshotsKt")
+    args(layout.buildDirectory.dir("screens").get().asFile.absolutePath)
+    systemProperty("java.awt.headless", "true")
+}
+
+// Frames of the start-up splash (dev check).
+tasks.register<JavaExec>("splashShots") {
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.gus.pyroigniter.desktop.SplashShotsKt")
     args(layout.buildDirectory.dir("screens").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
 }

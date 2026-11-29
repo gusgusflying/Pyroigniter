@@ -15,6 +15,14 @@ import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import android.content.Intent
 import com.gus.pyroigniter.ui.IgniterApp
+import com.gus.pyroigniter.ui.SplashScreen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -51,7 +59,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val firstLaunch = savedInstanceState == null
         setContent {
+          // The app starts underneath; the splash sits on top for a moment on a fresh launch (tap to skip).
+          var splash by rememberSaveable { mutableStateOf(firstLaunch) }
+          Box(Modifier.fillMaxSize()) {
             IgniterApp(
                 vm = vm,
                 store = store,
@@ -65,6 +77,8 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent.createChooser(send, "Export show"))
                 },
             )
+            if (splash) SplashScreen { splash = false }
+          }
         }
     }
 

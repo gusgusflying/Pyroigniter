@@ -15,6 +15,8 @@ import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.gus.pyroigniter.desktop.fire.LinkStatus
 import com.gus.pyroigniter.desktop.ui.App
 import com.gus.pyroigniter.desktop.ui.exportShow
@@ -25,6 +27,20 @@ import java.awt.Desktop
 import java.io.File
 
 fun main() = application {
+    // Splash first (it appears at once); the main window opens when it's done.
+    var splash by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(System.getProperty("pyro.noSplash") == null) }
+    if (splash) {
+        Window(
+            onCloseRequest = { splash = false },
+            title = "PyroIgniter",
+            state = androidx.compose.ui.window.rememberWindowState(
+                size = DpSize(380.dp, 360.dp), position = androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center)),
+            undecorated = true, transparent = true, resizable = false, alwaysOnTop = true,
+        ) {
+            com.gus.pyroigniter.desktop.ui.SplashScreen { splash = false }
+        }
+        return@application
+    }
     val state = androidx.compose.runtime.remember { AppState() }
     val win = rememberWindowState(size = DpSize(1440.dp, 900.dp))
     // Closing the window (or quitting) always makes every box safe first.
