@@ -1,4 +1,4 @@
-# PyroIgniter: Android app v3.10
+# PyroIgniter: Android app v3.11
 
 A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (firmware v3). It has four tabs:
 
@@ -12,6 +12,22 @@ A Kotlin + Jetpack Compose controller for one or more PyroIgniter firing boxes (
 While anything is counting down or running, a banner with the clock and **ABORT ALL** is pinned above every tab.
 
 You can build and plan shows with no board connected.
+
+## Advanced mode (v3.11, box firmware 4.5+)
+⋮ menu → **Advanced mode (music + timing sync)**. Runs shows the way the desktop does through a PyroLink, over Bluetooth:
+- **Music:** Play tab → *Advanced · music* → **Choose music…**, then set when it starts on the show timeline. Set **Speaker delay** to 0 for the phone speaker or a cable, about 150–250 ms for a Bluetooth speaker. The music starts by itself at the right moment of the countdown/show.
+- **Show clock locked to the music:** while the song plays, the show clock follows the player's own audio clock, so cues land on what you hear, even if playback starts late.
+- **Timing sync:** about 4 times a second the phone checks every box's clock over Bluetooth, using only quick round trips. Then:
+  - during the countdown, the box snaps to the phone's clock;
+  - once cues fire, it slews gently, so cues never jump.
+- **Timing check:** the Play tab shows, for each box, its clock offset (± ms), its Bluetooth round trip and how many corrections it took. Green is under 15 ms, amber under 40 ms, red is worse. Before the show it's a link check.
+- **Limits compared to the PyroLink:**
+  - Bluetooth timing is roughly ±10 ms (the PyroLink is about 1 ms).
+  - Range is Bluetooth range.
+  - Boxes on older firmware run on their own clock (shown as such).
+- **What stays the same:** if timing checks stop, every box keeps running on its own crystal. Losing a box, pulling a key or leaving the app stops the show, as always.
+- Advanced mode also asks Android for the fastest Bluetooth connection interval while it's on.
+- Works in dry run too: the pretend boxes have deliberately bad clocks so you can watch them get corrected.
 
 ## Shows from the desktop app (v3.10, box firmware 4.4+)
 The desktop app can leave a show in a box over USB (**Send to phone**). When the phone connects to that box, a dialog says **New show from the desktop**:

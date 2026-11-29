@@ -1,8 +1,8 @@
 {
-  "version": "2.4.4",
-  "file": "desktop-updates/PyroIgniter-update-2.4.4.pyroupdate",
-  "size": 1213789,
-  "sha256": "f7f23e6ff89045bfb92bdeb29b4792b8120dec42b0f54ccc9840edbd8d098800",
+  "version": "2.4.5",
+  "file": "desktop-updates/PyroIgniter-update-2.4.5.pyroupdate",
+  "size": 1214669,
+  "sha256": "8a97705eabc1937b36277e510f48552255abe44f0e8e1e88ce5740a6aa508e7c",
   "deps": "3232b08b98999a28",
-  "notes": "Send to phone without a PyroLink: the show goes into a box over USB and the phone app (3.10) imports it over Bluetooth. Carries box firmware 4.4.0 (needed for this). Also in 2.4.3: type-FIRE firing overlay, phone-style voice and warning sounds, testing toggles in Settings."
+  "notes": "Carries box firmware 4.5.0: Bluetooth clock sync for the phone app's advanced mode (music-synced shows without a PyroLink), and slightly finer clock slewing for PyroLink shows. 2.4.4: Send to phone through a USB box."
 }

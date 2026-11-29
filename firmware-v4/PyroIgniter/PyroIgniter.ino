@@ -1,5 +1,5 @@
 /*
- * PyroIgniter — igniter box firmware v4.3 (Bluetooth + 2.4 GHz)
+ * PyroIgniter — igniter box firmware v4.5 (Bluetooth + 2.4 GHz)
  * -----------------------------------------------------------------------------
  * Same box as firmware v3 (8/16 channels, 74HC595 outputs, 74HC4067 continuity,
  * fuse guard, on-board show runner, Heltec OLED), now with TWO radio links that
@@ -19,6 +19,13 @@
  * last sync error ("sy", ms) back: the timing check. If beacons stop, the box keeps
  * running on its own crystal; if the whole 2.4 GHz link goes quiet for
  * LINK_TIMEOUT_MS the show stops, like a lost Bluetooth link.
+ *
+ * PHONE ADVANCED MODE (v4.5): the same, over Bluetooth. The phone sends PROBE <n>;
+ * the box answers {"t":"pk","n","c":<its show clock in µs when PROBE arrived>,"r","p"}.
+ * From the round trip the phone works out the offset and sends NUDGE <ms>, applied
+ * like a beacon (snap in the countdown, slew a quarter / max 20 ms in the show).
+ *
+ * SHOW MAILBOX (v4.4): see "SHOW MAILBOX" below (desktop -> USB -> box -> Bluetooth -> phone).
  *
  * SAFETY MODEL (v3, both links):
  *   1. Physical ARM KEY in series with the firing battery. Key out = no fire.
@@ -110,7 +117,7 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 #endif
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.4.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.5.0"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -194,8 +201,10 @@ static volatile bool bleJustDisconnect = false;
 static BLEServer*         server = nullptr;
 static BLECharacteristic* txChar = nullptr;
 
-struct Cmd { char text[64]; Src src; };
+struct Cmd { char text[64]; Src src; int64_t atUs; };   // atUs: when it arrived (Bluetooth timing probes)
 static QueueHandle_t cmdQueue;
+static void applySyncErr(int32_t err);
+static int64_t       cmdAtUs = 0;    // arrival time of the command being handled
 
 static float    vKey     = 0.0f;
 static float    vBat     = -1.0f;   // firing battery, volts (smoothed); -1 = can't tell right now
@@ -872,6 +881,28 @@ static void handleCommand(char* cmd, Src src) {
   lastHeartbeat = millis();
   if (strcmp(cmd, "PING") == 0)   return;
   if (strncmp(cmd, "STASH ", 6) == 0) { if (src == SRC_BLE) handleBleStash(cmd + 6); return; }
+  // Phone advanced mode (v4.5): Bluetooth clock sync. PROBE <n> answers with this box's show
+  // clock at the moment the command arrived, so the phone can measure the offset from the
+  // round trip; NUDGE <ms> then corrects the clock like a PyroLink beacon.
+  if (strncmp(cmd, "PROBE ", 6) == 0) {
+    if (src != SRC_BLE) return;
+    const bool running = state == State::COUNTDOWN || state == State::SHOW;
+    const int64_t c = running ? cmdAtUs - (int64_t)showT0 * 1000 : 0;
+    if (running && owner == SRC_BLE) { lastBeaconAt = millis(); masterRunning = true; }   // OLED: "sync" not "OWN CLOCK"
+    char b[120];
+    snprintf(b, sizeof(b), "{\"t\":\"pk\",\"n\":%lu,\"c\":%lld,\"r\":%d,\"p\":%lld}",
+             strtoul(cmd + 6, nullptr, 10), (long long)c, running ? 1 : 0, (long long)(esp_timer_get_time() - cmdAtUs));
+    bleSend(b);
+    return;
+  }
+  if (strncmp(cmd, "NUDGE ", 6) == 0) {
+    if (src != SRC_BLE || owner != SRC_BLE || !(state == State::COUNTDOWN || state == State::SHOW)) return;
+    const long e = strtol(cmd + 6, nullptr, 10);
+    if (e > 10000 || e < -10000) return;          // a correction that big is a bad measurement
+    lastBeaconAt = millis(); masterRunning = true;
+    applySyncErr((int32_t)e);
+    return;
+  }
   if (strncmp(cmd, "SHOW ", 5) == 0) { handleShowCommand(cmd + 5); return; }
 
   if (strcmp(cmd, "ARM") == 0) {
@@ -975,6 +1006,12 @@ static void applyBeacon(const PnBeacon& b, uint32_t atMs) {
   if (!b.running || owner != SRC_NET || !(state == State::COUNTDOWN || state == State::SHOW)) return;
   const int32_t local = (int32_t)(atMs - showT0);
   const int32_t err = (b.masterMs + SYNC_LATENCY_MS) - local;    // + = master is ahead of us
+  applySyncErr(err);
+}
+
+// Moves this box's show clock toward the controller's: snap during the countdown, then
+// slew (a quarter of the error, at most 20 ms per correction) once cues are firing.
+static void applySyncErr(int32_t err) {
   lastSyncErr = err;
   if (state == State::COUNTDOWN) {
     showT0 -= err;                 // countdown: take the master clock exactly
@@ -982,7 +1019,8 @@ static void applyBeacon(const PnBeacon& b, uint32_t atMs) {
     return;
   }
   if (err > SYNC_JUMP_MS || err < -SYNC_JUMP_MS) return;           // nonsense: keep own clock
-  int32_t c = err / 4;
+  int32_t c = (err >= 0 ? err + 2 : err - 2) / 4;        // a quarter, rounded, and never less than 1 ms
+  if (c == 0) c = (err > 0) - (err < 0);
   if (c >  SYNC_SLEW_MAX_MS) c =  SYNC_SLEW_MAX_MS;
   if (c < -SYNC_SLEW_MAX_MS) c = -SYNC_SLEW_MAX_MS;
   showT0 -= c;
@@ -1133,6 +1171,7 @@ class RxCB : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* c) override {
     Cmd cmd = {};
     cmd.src = SRC_BLE;
+    cmd.atUs = esp_timer_get_time();
     strncpy(cmd.text, c->getValue().c_str(), sizeof(cmd.text) - 1);
     xQueueSend(cmdQueue, &cmd, 0);
   }
@@ -1443,7 +1482,7 @@ void loop() {
   processLora();
   pollUsb();
   Cmd cmd;
-  while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) handleCommand(cmd.text, cmd.src);
+  while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) { cmdAtUs = cmd.atUs ? cmd.atUs : esp_timer_get_time(); handleCommand(cmd.text, cmd.src); }
 
   if (bleJustDisconnect) {
     bleJustDisconnect = false;

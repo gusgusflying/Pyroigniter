@@ -53,8 +53,14 @@ fun PlayTab(ui: UiState, vm: IgniterViewModel) {
         Text("${plan.channelsUsed} cues on ${plan.boxesUsed.size} box(es) · ${Planner.formatTime(plan.showLengthS)}",
              color = Muted, fontSize = 13.sp)
 
-        if (ui.run?.kind == RunKind.SHOW) LiveShow(ui, plan)
-        else if (!ui.anyShowActive) PreShow(ui, plan, vm)
+        if (ui.advanced && ui.run == null) MusicStillPlaying(vm)
+        if (ui.run?.kind == RunKind.SHOW) {
+            LiveShow(ui, plan, if (ui.advanced) vm.conductor::masterMsNow else null)
+            if (ui.advanced) AdvancedLive(ui, vm, plan)
+        } else if (!ui.anyShowActive) {
+            if (ui.advanced) AdvancedPreShow(ui, vm, show, plan)
+            PreShow(ui, plan, vm)
+        }
 
         if (plan.cues.isNotEmpty() && ui.run == null) Panel { SectionTitle("Timeline"); ShowTimeline(plan) }
         EventLog(ui.log)
@@ -159,10 +165,11 @@ private fun PreShow(ui: UiState, plan: Plan, vm: IgniterViewModel) {
 
 // ------------------------------------------------------------- live show
 @Composable
-private fun LiveShow(ui: UiState, plan: Plan) {
+private fun LiveShow(ui: UiState, plan: Plan, master: (() -> Long?)? = null) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) withFrameMillis { now = SystemClock.elapsedRealtime() } }
-    val clockMs = ui.run?.clockMs(now) ?: 0
+    // advanced mode: the music-locked show clock the boxes are being kept on
+    val clockMs = master?.invoke() ?: ui.run?.clockMs(now) ?: 0
     val fired = ui.cueHits.size
     val total = plan.cues.size
 

@@ -1,7 +1,7 @@
 {
-  "version": "3.10",
-  "versionCode": 15,
-  "apk": "apk/PyroIgniter-v3.10.apk",
-  "size": 7024676,
-  "notes": "PyroIgniter phone app 3.10\n\n- Shows from the desktop app with no PyroLink: on the desktop, Send to phone puts the show into a box over USB. When the phone connects to that box, tap Import. No internet or network needed.\n- Needs box firmware 4.4 (update it from the desktop app: Settings → Firmware updates).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.11",
+  "versionCode": 16,
+  "apk": "apk/PyroIgniter-v3.11.apk",
+  "size": 7057444,
+  "notes": "PyroIgniter phone app 3.11\n\n- Advanced mode (⋮ menu): music-synced shows without a PyroLink. Pick the show's music on the Play tab; the show clock locks to what's playing, and the phone keeps every box's clock in step over Bluetooth (about ±10 ms), with a live timing check per box.\n- Needs box firmware 4.5 for the timing sync (update from the desktop app: Settings → Firmware updates). Older boxes still run the show on their own clock.\n- 3.10: shows from the desktop through a USB box (Send to phone).\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

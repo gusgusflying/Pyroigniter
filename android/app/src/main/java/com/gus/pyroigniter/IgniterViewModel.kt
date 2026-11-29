@@ -71,6 +71,7 @@ data class BoxState(
     val busy: Boolean = false,
     val fired: Set<Int> = emptySet(),
     val signature: String? = null,     // signature of the show part this box has verified
+    val release: String? = null,       // box firmware release from its info line (4.2+)
 ) {
     val connected get() = link == BleManager.Link.READY
     val armed get() = board.state == "ARMED"
@@ -96,6 +97,9 @@ data class StashOffer(val address: String, val boxLabel: String, val name: Strin
 
 /** A downloaded show whose name matches one already on the phone: replace it, or keep both? */
 data class StashConflict(val offer: StashOffer, val show: Show, val existingId: String)
+
+/** Advanced mode: the music picked for a show (phone only). */
+data class MusicChoice(val uri: String, val name: String, val offsetS: Double = 0.0)
 
 enum class RunKind { SHOW, COUNTDOWN_FIRE }
 /** A synchronised countdown running on one or more boxes. */
@@ -138,6 +142,10 @@ data class UiState(
     val stashOffer: StashOffer? = null,
     val stashProgress: Float? = null,       // non-null while downloading
     val stashConflict: StashConflict? = null,
+    // advanced mode: music + Bluetooth clock sync (box firmware 4.5+)
+    val advanced: Boolean = false,
+    val speakerDelayMs: Int = 0,
+    val music: Map<String, MusicChoice> = emptyMap(),
 ) {
     val connectedBoxes get() = boxes.filter { it.connected }
     val anyConnected get() = boxes.any { it.connected }
@@ -182,12 +190,21 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     private var stashJob: kotlinx.coroutines.Job? = null
     private val time = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    // advanced mode
+    private val musicPlayer = MusicPlayer(app)
+    val conductor = Conductor(viewModelScope, musicPlayer,
+        sendTimed = { a, c, on -> if (sim.has(a)) { on(System.nanoTime()); sim.send(a, c) } else ble.sendTimed(a, c, on) },
+        send = { a, c -> send(a, c) }, log = { log(it) })
+
     init {
+        _ui.update { it.copy(advanced = prefs.getBoolean("advanced", false), speakerDelayMs = prefs.getInt("speaker_delay_ms", 0),
+                             music = loadMusicChoices()) }
+        ble.highPriority = _ui.value.advanced
         viewModelScope.launch { ble.scanning.collect { s -> _ui.update { it.copy(scanning = s) } } }
         viewModelScope.launch { ble.devices.collect { d -> _ui.update { it.copy(devices = d) } } }
         viewModelScope.launch { ble.errors.collect { e -> log("⚠ $e"); _toasts.tryEmit(e) } }
         viewModelScope.launch { combine(ble.links, sim.links) { real, fake -> real + fake }.collect(::onLinks) }
-        viewModelScope.launch { merge(ble.incoming, sim.incoming).collect { onMessage(it.address, it.text) } }
+        viewModelScope.launch { merge(ble.incoming, sim.incoming).collect { onMessage(it.address, it.text, it.atNanos) } }
         viewModelScope.launch {
             while (true) {
                 val now = SystemClock.elapsedRealtime()
@@ -195,6 +212,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                 if (s.boxes.any { b -> b.statusFresh != isFresh(b, now) }) {
                     _ui.update { st -> st.copy(boxes = st.boxes.map { it.copy(statusFresh = isFresh(it, now)) }) }
                 }
+                serviceConductor()
                 delay(250)
             }
         }
@@ -273,13 +291,15 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------- incoming
-    private fun onMessage(address: String, raw: String) {
+    private fun onMessage(address: String, raw: String, atNanos: Long = System.nanoTime()) {
         val j = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val box = boxOf(address) ?: return
         val tag = box.label
         when (j.optString("t")) {
+            "pk" -> conductor.onProbeReply(address, j, atNanos)
             "info" -> {             // box firmware 4.2+: board, release, battery charge
                 if (j.has("bp")) updateBox(address) { it.copy(board = it.board.copy(batPct = j.optInt("bp", -1))) }
+                j.optString("ver").takeIf { it.isNotEmpty() && it != box.release }?.let { v -> updateBox(address) { it.copy(release = v) } }
                 // 4.4+: the box may be holding a show from the desktop app. Ask once per connection.
                 if (releaseAtLeast(j.optString("ver"), "4.4.0") && address !in stashAsked && !sim.has(address)) {
                     stashAsked += address
@@ -501,6 +521,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     /** Leaving the foreground always disarms every box (and so stops any show). */
     fun onBackground() {
         voice.buzzer(false)
+        conductor.stopRun()
         _ui.update { it.copy(safetyOn = true) }
         disarmAll()
     }
@@ -556,10 +577,12 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
      * Commands go out one after another; each box gets the countdown that remains,
      * so the wait for earlier boxes' Bluetooth writes is taken off later boxes.
      */
-    private fun syncStart(kind: RunKind, title: String, targets: List<Pair<BoxState, (Long) -> String>>) {
+    private fun syncStart(kind: RunKind, title: String, targets: List<Pair<BoxState, (Long) -> String>>, music: MusicPlan? = null) {
         val total = _ui.value.countdownS * 1000L
+        val startNs = System.nanoTime()
         _ui.update { it.copy(run = Run(kind, targets.map { t -> t.first.address }.toSet(), total, title = title),
                              cueHits = emptyList()) }
+        if (_ui.value.advanced) conductor.startRun(startNs, total, music)
         log("$title: starting ${targets.size} box(es), ${total / 1000} s countdown")
         viewModelScope.launch {
             val t0 = SystemClock.elapsedRealtime()
@@ -575,6 +598,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Stops every box in the current run. Used for ABORT and whenever any box drops out. */
     fun abortRun(reason: String) {
+        conductor.stopRun()
         val r = _ui.value.run
         _ui.update { it.copy(run = null, safetyOn = true) }
         val targets = r?.addresses ?: _ui.value.boxes.filter { it.board.showActive }.map { it.address }.toSet()
@@ -823,8 +847,58 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
             val b = s.box(no)!!
             b to { cd: Long -> "SHOW START ${b.token} $cd" }
         }
-        syncStart(RunKind.SHOW, s.selectedShow?.name ?: "Show", targets)
+        syncStart(RunKind.SHOW, s.selectedShow?.name ?: "Show", targets, musicPlanFor(s.selectedShow, plan))
     }
+
+    // ---------------------------------------------------------------- advanced mode
+    fun setAdvanced(on: Boolean) {
+        prefs.edit().putBoolean("advanced", on).apply()
+        _ui.update { it.copy(advanced = on) }
+        ble.highPriority = on
+        if (!on) conductor.setTargets(emptyMap(), emptySet())
+        log(if (on) "Advanced mode on: music + Bluetooth timing sync" else "Advanced mode off")
+    }
+
+    fun setSpeakerDelay(ms: Int) {
+        val v = ms.coerceIn(0, 1000)
+        prefs.edit().putInt("speaker_delay_ms", v).apply()
+        _ui.update { it.copy(speakerDelayMs = v) }
+    }
+
+    fun setMusic(showId: String, choice: MusicChoice?) {
+        val m = if (choice == null) _ui.value.music - showId else _ui.value.music + (showId to choice)
+        _ui.update { it.copy(music = m) }
+        prefs.edit().putString("music_choices", JSONObject().apply {
+            m.forEach { (id, c) -> put(id, JSONObject().put("uri", c.uri).put("name", c.name).put("offsetS", c.offsetS)) }
+        }.toString()).apply()
+    }
+
+    private fun loadMusicChoices(): Map<String, MusicChoice> = runCatching {
+        val j = JSONObject(prefs.getString("music_choices", "{}")!!)
+        j.keys().asSequence().associateWith { k -> j.getJSONObject(k).let { MusicChoice(it.getString("uri"), it.optString("name"), it.optDouble("offsetS", 0.0)) } }
+    }.getOrDefault(emptyMap())
+
+    private fun musicPlanFor(show: Show?, plan: Plan): MusicPlan? {
+        val c = show?.let { _ui.value.music[it.id] } ?: return null
+        if (!_ui.value.advanced) return null
+        return MusicPlan(c.uri, c.name, c.offsetS, plan.offsetS, _ui.value.speakerDelayMs)
+    }
+
+    /** Boxes that can do Bluetooth timing (firmware 4.5+). */
+    fun timingCapable(b: BoxState) = sim.has(b.address) || releaseAtLeast(b.release, "4.5.0")
+
+    /** Every 250 ms: tell the conductor which boxes to time, and end the music once a run is over. */
+    private fun serviceConductor() {
+        val s = _ui.value
+        if (!s.advanced) return
+        val boxes = s.connectedBoxes.filter { timingCapable(it) }.associate { it.address to it.label }
+        conductor.setTargets(boxes, s.run?.addresses.orEmpty())
+        val c = conductor.ui.value
+        if (c.running && s.run == null && c.music != MusicState.PLAYING) conductor.stopRun()
+    }
+
+    /** Stop button for music still playing after the last cue. */
+    fun stopMusic() { if (_ui.value.run == null) conductor.stopRun() }
 
     // --------------------------------------------------------------- helpers
     private fun command(address: String, cmd: String, force: Boolean = false) {
@@ -843,7 +917,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(log = (listOf(line) + it.log).take(LOG_MAX)) }
     }
 
-    override fun onCleared() { voice.release(); sim.stop(); ble.disconnectAll() }
+    override fun onCleared() { conductor.shutdown(); voice.release(); sim.stop(); ble.disconnectAll() }
 }
 
 /** "4.4.0" >= "4.4.0"; blank or unparseable = no. */

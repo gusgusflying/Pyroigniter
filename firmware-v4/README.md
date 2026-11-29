@@ -1,5 +1,7 @@
-# PyroIgniter box firmware v4.4: Bluetooth + 2.4 GHz (+ LoRa backup)
+# PyroIgniter box firmware v4.5: Bluetooth + 2.4 GHz (+ LoRa backup)
 
+> **v4.5 adds:** Bluetooth clock sync for the phone app's **advanced mode** (music-synced shows and timing checks without a PyroLink).
+>
 > **v4.4 adds:** a **show mailbox**. The desktop app can leave one show in the box over USB, and the phone app picks it up over Bluetooth, so the phone + one box setup can use desktop-planned shows with no PyroLink and no network.
 >
 > **v4.3 adds:** a firing-battery readout on the OLED and in both apps (volts and charge %, LOW BAT warning), and it reads with the arm key out if you fit the two-resistor sense divider below.
@@ -14,6 +16,19 @@ The v3 box with a second radio link. The hardware and wiring are **unchanged fro
 | 2.4 GHz ESP-NOW | **Desktop app** | Through a **PyroLink** USB radio (`firmware-link/`) |
 
 Both links carry the **same v3 text protocol**, so the phone and desktop see the same box.
+
+## Phone advanced mode: Bluetooth clock sync (v4.5)
+This is what the PyroLink's clock beacons do, done by the phone over Bluetooth:
+- **`PROBE <n>`** → `{"t":"pk","n":n,"c":<show clock in µs when the command arrived>,"r":1 if counting/running,"p":<µs inside the box>}`.
+  - The arrival time is stamped in the Bluetooth callback, before the command waits in the queue.
+  - The phone measures the round trip, keeps only quick ones, and works out the offset from its show clock.
+- **`NUDGE <ms>`** (only from the phone that armed the box, only in a countdown or show, at most ±10 s) is applied like a beacon:
+  - during the countdown the box snaps to it;
+  - during the show it slews a quarter of the error, rounded, at least 1 ms and at most 20 ms per correction.
+
+  The PyroLink beacons now use the same rounding.
+- If corrections stop, the box keeps running on its own crystal. Losing the Bluetooth link still stops the show.
+- Over Bluetooth, expect a few ms to ±10 ms between boxes. Over the PyroLink it's about 1 ms.
 
 ## Show mailbox: desktop → box → phone (v4.4)
 For the phone + box setup with no PyroLink. The desktop app writes a show into the box over USB, and the phone downloads it over Bluetooth the next time it connects. No internet, Wi-Fi network or PyroLink is involved.

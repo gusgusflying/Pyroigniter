@@ -51,7 +51,8 @@ class BleManager(private val context: Context, private val scope: CoroutineScope
 
     enum class Link { CONNECTING, PAIRING, READY, LOST }
     data class Found(val name: String, val address: String, val rssi: Int, val type: BoardType)
-    data class Msg(val address: String, val text: String)
+    /** [atNanos]: System.nanoTime() when the notification arrived (advanced-mode timing probes). */
+    data class Msg(val address: String, val text: String, val atNanos: Long = System.nanoTime())
     data class LinkInfo(val address: String, val name: String, val link: Link, val type: BoardType?)
 
     private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
@@ -132,6 +133,13 @@ class BleManager(private val context: Context, private val scope: CoroutineScope
 
     /** Sends a command to one box. Returns true once the box acknowledged the write. */
     suspend fun send(address: String, cmd: String): Boolean = boxes[address]?.send(cmd) ?: false
+
+    /** Like [send]; [onIssue] gets System.nanoTime() the moment the write is handed to the radio. */
+    suspend fun sendTimed(address: String, cmd: String, onIssue: (Long) -> Unit): Boolean = boxes[address]?.send(cmd, onIssue) ?: false
+
+    /** Advanced mode: ask every link for the shortest connection interval (lower, steadier latency). */
+    @Volatile var highPriority = false
+        set(v) { field = v; boxes.values.forEach { it.applyPriority() } }
 
     private fun publish(b: BoxLink) {
         if (boxes[b.dev.address] !== b) return
@@ -248,6 +256,7 @@ class BleManager(private val context: Context, private val scope: CoroutineScope
                     val ok = writeDescriptor(g, tx.getDescriptor(CCCD), BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                     if (!ok) { lost("$name: couldn't subscribe to status — re-pair the box"); return@launch }
                     updateLink(Link.READY)
+                    applyPriority()
                     send("STATUS")
                     startHeartbeat()
                 }
@@ -307,7 +316,12 @@ class BleManager(private val context: Context, private val scope: CoroutineScope
             }
         }
 
-        suspend fun send(cmd: String): Boolean {
+        @SuppressLint("MissingPermission")
+        fun applyPriority() {
+            runCatching { gatt?.requestConnectionPriority(if (highPriority) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED) }
+        }
+
+        suspend fun send(cmd: String, onIssue: ((Long) -> Unit)? = null): Boolean {
             val g = gatt ?: return false
             val c = rx ?: return false
             val payload = if (board.lineFramed) "$cmd\n" else cmd
@@ -316,6 +330,7 @@ class BleManager(private val context: Context, private val scope: CoroutineScope
                 chunks.all { bytes ->
                     val op = CompletableDeferred<Int>().also { pendingOp = it }
                     val type = board.writeType
+                    onIssue?.invoke(System.nanoTime())
                     val started = if (Build.VERSION.SDK_INT >= 33) {
                         g.writeCharacteristic(c, bytes, type) == BluetoothGatt.GATT_SUCCESS
                     } else {

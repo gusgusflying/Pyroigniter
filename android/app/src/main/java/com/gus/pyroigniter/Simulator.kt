@@ -24,6 +24,13 @@ import kotlin.random.Random
  * Simulated boxes always report key IN and continuity on every channel, so every
  * checklist passes.
  */
+/** The firmware's slew step: a quarter of the error, rounded, at least 1 ms, at most 20 ms. */
+internal fun quarterStep(e: Long): Long {
+    var c = (if (e >= 0) e + 2 else e - 2) / 4
+    if (c == 0L) c = e.coerceIn(-1, 1)
+    return c.coerceIn(-20, 20)
+}
+
 class Simulator(private val scope: CoroutineScope) {
 
     companion object {
@@ -48,7 +55,7 @@ class Simulator(private val scope: CoroutineScope) {
         (1..count).forEach { n ->
             val addr = "$PREFIX$n"
             val name = "DryRun-$n"
-            boxes[addr] = SimBox(addr)
+            boxes[addr] = SimBox(addr, listOf(90.0, -70.0, 45.0, -110.0)[(n - 1) % 4])
             _links.update { it + (addr to BleManager.LinkInfo(addr, name, BleManager.Link.CONNECTING, BoardType.ESP32)) }
             scope.launch {
                 delay(300L + n * 150L)
@@ -79,7 +86,8 @@ class Simulator(private val scope: CoroutineScope) {
     }
 
     // ===================================================================== box
-    private inner class SimBox(val address: String) {
+    /** [ppm]: how fast this pretend box's crystal runs (advanced mode has something to correct). */
+    private inner class SimBox(val address: String, private val ppm: Double = 0.0) {
         private var job: Job? = null
         private val lock = Any()
 
@@ -97,7 +105,8 @@ class Simulator(private val scope: CoroutineScope) {
         private var showT0 = 0L
         private val contMask = (1 shl CHANNELS) - 1           // dry run: every channel "connected"
 
-        private fun now() = SystemClock.elapsedRealtime()
+        private fun localUs(): Long = (System.nanoTime() / 1000.0 * (1 + ppm / 1e6)).toLong()
+        private fun now() = localUs() / 1000
         private fun emit(json: String) { _incoming.tryEmit(BleManager.Msg(address, json)) }
         private fun evt(e: String, k: String? = null, v: String? = null) =
             emit(if (k != null) """{"t":"evt","evt":"$e","$k":"$v"}""" else """{"t":"evt","evt":"$e"}""")
@@ -125,7 +134,7 @@ class Simulator(private val scope: CoroutineScope) {
             emit("""{"t":"status","state":"$state","key":1,"vbat":12.70,"ch":$CHANNELS,"cont":$contMask,""" +
                  """"loaded":${if (showLoaded) 1 else 0},"showN":${show.size},"showDur":$dur,"showMs":$showMs,""" +
                  """"next":$showNext,"armLeftMs":$armLeft,"q":${Integer.bitCount(pendingMask)},"fw":3,"bat":12.70}""")
-            if (++statusCount % 6 == 1) emit("""{"t":"info","dev":"box","ver":"4.3.0","fw":4,"ch":$CHANNELS,"bp":98,"bt":"sla","bs":1}""")
+            if (++statusCount % 6 == 1) emit("""{"t":"info","dev":"box","ver":"4.5.0","fw":4,"ch":$CHANNELS,"bp":98,"bt":"sla","bs":1}""")
         }
         private var statusCount = 0
 
@@ -176,7 +185,7 @@ class Simulator(private val scope: CoroutineScope) {
 
         private fun startCountdown(cd: Long) {
             if (cd !in 3000..600_000) { reject("bad_countdown"); return }
-            showNext = 0; showT0 = now() + cd; state = "COUNTDOWN"
+            showNext = 0; showT0 = now() + cd + Random.nextLong(-40, 40); state = "COUNTDOWN"
             emit("""{"t":"evt","evt":"countdown","cdMs":$cd}""")
         }
 
@@ -186,6 +195,19 @@ class Simulator(private val scope: CoroutineScope) {
             val p = cmd.split(" ")
             when {
                 cmd == "PING" -> {}
+                p[0] == "PROBE" && p.size == 2 -> {
+                    val running = state == "COUNTDOWN" || state == "SHOW"
+                    val c = if (running) localUs() - showT0 * 1000 else 0L
+                    val reply = """{"t":"pk","n":${p[1]},"c":$c,"r":${if (running) 1 else 0},"p":200}"""
+                    scope.launch { delay(15L + Random.nextLong(25)); emit(reply) }
+                }
+                p[0] == "NUDGE" && p.size == 2 -> {
+                    val e = p[1].toLongOrNull() ?: 0L
+                    if ((state == "COUNTDOWN" || state == "SHOW") && e in -10_000..10_000) {
+                        if (state == "COUNTDOWN") showT0 -= e
+                        else if (e in -2000..2000) showT0 -= quarterStep(e)
+                    }
+                }
                 cmd == "STATUS" -> status()
                 cmd == "DISARM" -> if (state != "SAFE") disarm("user") else status()
                 cmd == "ARM" -> {

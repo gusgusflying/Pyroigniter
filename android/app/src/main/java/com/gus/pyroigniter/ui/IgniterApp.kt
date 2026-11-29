@@ -173,6 +173,12 @@ private fun Header(ui: UiState, vm: IgniterViewModel, updater: com.gus.pyroignit
                     onClick = { vm.setSounds(!ui.sounds) },
                 )
                 DropdownMenuItem(
+                    text = { Text("Advanced mode (music + timing sync)") },
+                    trailingIcon = { Switch(checked = ui.advanced, onCheckedChange = null) },
+                    enabled = !ui.anyShowActive,
+                    onClick = { vm.setAdvanced(!ui.advanced) },
+                )
+                DropdownMenuItem(
                     text = { Text("Dry run mode") },
                     trailingIcon = { Switch(checked = ui.dryRun, onCheckedChange = null) },
                     enabled = !ui.anyShowActive,

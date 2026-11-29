@@ -1,5 +1,7 @@
 # PyroIgniter desktop v2.4: plan, fire, and play shows to music
 
+> **v2.4.5:** carries box firmware **4.5.0** (Bluetooth clock sync for the phone app's advanced mode; slightly finer clock slewing for PyroLink shows too).
+>
 > **v2.4.4:** **Send to phone** without a PyroLink. The show goes into a box over USB, and the phone app imports it over Bluetooth the next time it connects to that box (box firmware 4.4).
 >
 > **v2.4.3:** single channels now fire from a **firing overlay**: arm switch → pick a channel → type **FIRE** + Enter → 0.7 s fire buzzer → fire. The phone app's **voice and warning sounds** are on the desktop too. No-match test and dry run moved to **Settings → Testing / dry run**.

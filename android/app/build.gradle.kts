@@ -14,8 +14,8 @@ android {
         applicationId = "com.gus.pyroigniter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "3.10"
+        versionCode = 16
+        versionName = "3.11"
         // GitHub repo ("owner/name") whose Releases hold the APKs. Can also be set in the app (⋮ → App updates).
         buildConfigField("String", "UPDATE_REPO", "\"${project.findProperty("updateRepo") ?: ""}\"")
     }

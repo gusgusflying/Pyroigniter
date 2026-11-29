@@ -7,7 +7,7 @@ a desktop show designer and firing console, and an Android app.
 
 | What | Where | Updates |
 |---|---|---|
-| **Android app** | [apk/PyroIgniter-v3.10.apk](apk/PyroIgniter-v3.10.apk) | 3.8+ checks `latest.json` each time it opens, downloads the new APK, verifies the version and signing key, then opens Android's installer. |
+| **Android app** | [apk/PyroIgniter-v3.11.apk](apk/PyroIgniter-v3.11.apk) | 3.8+ checks `latest.json` each time it opens, downloads the new APK, verifies the version and signing key, then opens Android's installer. |
 | **Desktop app** (Linux) | Installers (.deb / Lubuntu tar.gz) are shared outside the repo; they're over GitHub's size limit. | 2.4.2+ checks [desktop-updates/latest.json](desktop-updates/latest.json) at startup and every 6 h, downloads the `.pyroupdate`, checks its SHA-256 and installs it in place. Older versions: download the `.pyroupdate` from `desktop-updates/` and open it from Settings → App updates. |
 | **Box / PyroLink firmware** | Bundled in the desktop app | Plug a box or PyroLink in by USB; the desktop app compiles and flashes it from Settings → Firmware. |
 
@@ -19,7 +19,7 @@ Coming from phone app 3.7 or older (one time only): export your shows in the Sho
 |---|---|---|
 | Hardware | Phone + one box (an ESP32 DevKit is enough) | Desktop + PyroLink + LoRa (Heltec V3) boxes |
 | Planning | Phone, or the desktop app with **Send to phone** (the show goes through the box over USB, then Bluetooth) | Desktop |
-| Firing | Phone over Bluetooth | Desktop through the PyroLink (ESP-NOW, LoRa backup) |
+| Firing | Phone over Bluetooth; advanced mode adds music sync and timing checks (±10 ms) | Desktop through the PyroLink (ESP-NOW, LoRa backup, ~1 ms) |
 
 Both use the same box firmware and show files.
 
@@ -27,7 +27,7 @@ Both use the same box firmware and show files.
 
 | Folder | Contents |
 |---|---|
-| `firmware-v4/` | Current box firmware (v4.4): Bluetooth + ESP-NOW + LoRa, OLED, battery readout, post-fire check, show mailbox |
+| `firmware-v4/` | Current box firmware (v4.5): Bluetooth + ESP-NOW + LoRa, OLED, battery readout, post-fire check, show mailbox, phone clock sync |
 | `firmware-link/` | PyroLink USB master firmware (v1.3) |
 | `firmware-v3/` | Older Bluetooth-only box firmware (phone only) |
 | `firmware-arduino/` | Bluetooth fork for Arduino Uno/Nano + HM-10 |
