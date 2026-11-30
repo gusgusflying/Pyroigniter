@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problem (anything that could fire or arm unexpectedly)? Don't post it here: see SECURITY.md."
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      multiple: true
+      options: [Box firmware, PyroLink firmware, Desktop app, Android app, Hardware / PCB]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "Desktop 2.6.2, Android 3.22, box 4.7.0, PyroLink 1.5.0"
+    validations:
+      required: true
+  - type: input
+    id: boards
+    attributes:
+      label: Boards
+      placeholder: "Heltec V3 boxes x3, DevKit PyroLink"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Desktop Fire tab → log → Save, or the phone's Fire log.
+      render: text

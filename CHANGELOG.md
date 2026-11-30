@@ -1,0 +1,204 @@
+# Changelog
+
+Each part has its own version number. Downloads for every release are on the
+[Releases page](https://github.com/gusgusflying/Pyroigniter/releases).
+
+- [Desktop app](#desktop-app)
+- [Android app](#android-app)
+- [Box firmware](#box-firmware-firmware-v4)
+- [PyroLink firmware](#pyrolink-firmware-firmware-link)
+
+Which versions go together:
+
+| Desktop | Android | Box | PyroLink |
+|---|---|---|---|
+| 2.6.x | 3.16 – 3.22 | 4.7.0 | 1.5.0 |
+| 2.5.x | 3.15 | 4.7.0 | 1.5.0 |
+| 2.4.7 | 3.14 | 4.6.1 | 1.4.0 |
+| 2.4.6 | 3.13 | 4.6.0 | 1.4.0 |
+| 2.4.5 | 3.11 – 3.12 | 4.5.0 | 1.3.0 |
+| 2.4.4 | 3.10 | 4.4.0 | 1.3.0 |
+| 2.4.2 – 2.4.3 | 3.9 | 4.3.0 | 1.3.0 |
+
+Each desktop release carries the box and PyroLink firmware listed next to it, and flashes it from
+Settings → Firmware updates.
+
+---
+
+## Desktop app
+
+### 2.6.2 — 2026-11-29
+- Sounds: the voice only says when a box is armed. The siren still repeats while armed, and the buzzer plays on fire. The other spoken announcements are gone.
+
+### 2.6.1 — 2026-11-29
+- Explanatory text removed from the screens.
+- New help page (**?** in the header, or the Help menu).
+
+### 2.6.0 — 2026-11-29
+- One main page with **Shows** and **Fire** tabs.
+- Shows tab:
+  - banner and show cover art;
+  - Products and rigging: import supplier product lists (CSV) and search them, or time products yourself;
+  - fuse types with burn rates;
+  - igniter types with a firing-current check.
+- Fire tab:
+  - raw numbers for the PyroLink and every box;
+  - a detailed log (ms times, command round trips, raw radio lines, per-box filter, copy/save).
+
+### 2.5.1 — 2026-11-29
+- Start-up splash (firework burst, then the name). Click to skip.
+
+### 2.5.0 — 2026-11-29
+- Firmware updates over the radio: boxes on 4.7+ update through the PyroLink over ESP-NOW, with no USB cable.
+- Carries box 4.7.0 and PyroLink 1.5.0.
+- First time:
+  1. Update the PyroLink by USB.
+  2. Update each box by USB once (DevKit boxes also get the two-slot flash layout).
+
+  After that, boxes update over the radio.
+
+### 2.4.7 — 2026-11-29
+- End dry run always works, also with a real PyroLink plugged in.
+- Carries box 4.6.1.
+
+### 2.4.6 — 2026-11-29
+- Carries box 4.6.0 and PyroLink 1.4.0 (new screens).
+- Dry run turns off properly and clears the log.
+
+### 2.4.5 — 2026-11-29
+- Carries box 4.5.0 (Bluetooth clock sync for the phone's advanced mode).
+
+### 2.4.4 — 2026-11-29
+- **Send to phone** without a PyroLink: the show goes into a box over USB, and the phone imports it over Bluetooth.
+- Carries box 4.4.0.
+
+### 2.4.3 — 2026-11-29
+- Firing overlay for single channels: arm switch, channel picker, type FIRE + Enter.
+- Voice and warning sounds.
+- No-match test and dry run moved to Settings → Testing / dry run.
+
+### 2.4.2 — 2026-11-28
+- Battery readout.
+- Online update checks (at start-up and every 6 h).
+- Default-key warnings.
+- Carries box 4.3.0 and PyroLink 1.3.0.
+
+---
+
+## Android app
+
+The GitHub build checks `latest.json` each time it opens and offers the update.
+
+Coming from 3.7 or older (one time only):
+1. Export your shows.
+2. Uninstall the old app.
+3. Install the new APK.
+4. Import your shows.
+
+### 3.22 — 2026-11-29
+- Sounds: the voice only says when a box is armed. The siren repeats while armed, and the buzzer plays while FIRE is held.
+
+### 3.21 — 2026-11-29
+- The fire overlay fits every screen, and DISARM AND CLOSE is always visible.
+
+### 3.20 — 2026-11-29
+- Fire overlay: solid background, no longer cut off at the bottom.
+
+### 3.19 — 2026-11-29
+- Fire overlay:
+  - ARM on a box opens it;
+  - ◀ ▶ pick the channel, then hold FIRE;
+  - DISARM AND CLOSE (or back) disarms the box.
+- Countdown fire is a switch above the boxes.
+
+### 3.18 — 2026-11-29
+- Explanations removed from the screens.
+- Help page in the ⋮ menu.
+
+### 3.17 — 2026-11-29
+- New look to match the desktop app.
+- Fire tab: raw numbers per box, and a log with ms times.
+- Shows tab: banner, cover art and mini timeline.
+
+### 3.16 — 2026-11-29
+- Shows keep the igniter settings from desktop 2.6.
+
+### 3.15 — 2026-11-29
+- Start-up splash. Tap to skip.
+
+### 3.14 — 2026-11-29
+- Turning off dry run always works.
+- Pairs with box 4.6.1.
+
+### 3.13 — 2026-11-29
+- Dry run switch turns it off in one tap.
+- The picked channel shows on the box screen (box 4.6).
+
+### 3.12 — 2026-11-29
+- Targets Android 16.
+- Google Play build (App Bundle) alongside the GitHub build.
+
+### 3.11 — 2026-11-29
+- Advanced mode: music-synced shows without a PyroLink, with the box clocks kept in step over Bluetooth (about ±10 ms). Needs box 4.5.
+
+### 3.10 — 2026-11-29
+- Import shows from the desktop through a box (no PyroLink, no network). Needs box 4.4.
+
+### 3.9 — 2026-11-28
+- Battery readout on every box card (volts, %, low warning). Needs box 4.3 for the %.
+
+---
+
+## Box firmware (`firmware-v4/`)
+
+### 4.7.0 — 2026-11-29
+- Firmware updates over ESP-NOW through the PyroLink.
+- Every image is checked before it is used:
+  - SHA-256;
+  - box number and board ID.
+- The box rolls back to the old firmware if it doesn't link within 120 s.
+
+### 4.6.1 — 2026-11-29
+- The phone stays connected, and stops asking to pair again, while a PyroLink is running.
+- Hold PRG / BOOT for 5 s while SAFE to forget paired phones.
+
+### 4.6.0 — 2026-11-29
+- New screen (Heltec):
+  - start-up animation;
+  - status icons;
+  - battery at the top right;
+  - channels shown only when armed or picked.
+- `SEL` command (display only).
+
+### 4.5.0 — 2026-11-29
+- Bluetooth clock sync for the phone's advanced mode.
+
+### 4.4.0 — 2026-11-29
+- Show mailbox: the desktop leaves a show over USB, and the phone picks it up over Bluetooth.
+
+### 4.3.0 — 2026-11-28
+- Firing-battery readout (volts, %, LOW BAT).
+- Optional sense divider so the battery reads with the arm key out.
+
+### 4.2
+- Post-fire continuity check.
+- `info` line.
+- `PyroConfig.h` support.
+
+---
+
+## PyroLink firmware (`firmware-link/`)
+
+### 1.5.0 — 2026-11-29
+- Relays box firmware updates over ESP-NOW.
+
+### 1.4.0 — 2026-11-29
+- New screen (Heltec): start-up animation, link status, PRG = ABORT ALL.
+
+### 1.3.0 — 2026-11-28
+- Relays box battery readings over LoRa.
+
+### 1.2
+- Per-box LoRa capability.
+- Post-fire check relayed over LoRa.
+- `PyroConfig.h` support.

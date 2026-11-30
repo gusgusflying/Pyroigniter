@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest something new
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      multiple: true
+      options: [Box firmware, PyroLink firmware, Desktop app, Android app, Hardware / PCB]
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like, and why
+    validations:
+      required: true

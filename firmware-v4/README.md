@@ -1,4 +1,9 @@
-# PyroIgniter box firmware v4.6: Bluetooth + 2.4 GHz (+ LoRa backup)
+# PyroIgniter box firmware v4.7: Bluetooth + 2.4 GHz (+ LoRa backup)
+
+> **v4.7 adds:** firmware updates over the radio through the PyroLink (see *Updates over the radio* below). Prebuilt images: [Releases](https://github.com/gusgusflying/Pyroigniter/releases).
+>
+> **v4.6.1:** phone stays connected while a PyroLink is running.
+>
 
 > **v4.6 adds:** a new screen (Heltec boxes). There's a start-up animation, then the screen shows:
 > - a status-icon bar, with the battery always at the top right;
@@ -14,7 +19,7 @@
 
 > **v4.2 adds:** a post-fire continuity check on every real pulse, an `info` line (box number, board, release, LoRa support) for the desktop app and its firmware updater, and `PyroConfig.h` support so the desktop app can build and flash boxes itself.
 
-The v3 box with a second radio link. The hardware and wiring are **unchanged from v3**: same pins, same boards, see `firmware/README.md`.
+The v3 box with a second radio link. The hardware and wiring are **unchanged from v3**: same pins, same boards, see `firmware-v3/README.md`.
 
 | Link | Who uses it | How |
 |---|---|---|

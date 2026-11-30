@@ -1,4 +1,7 @@
-# PyroLink v1.4: USB radio for the desktop app
+# PyroLink v1.5: USB radio for the desktop app
+
+> **v1.5 adds:** relays box firmware updates over ESP-NOW (`OTA <box> BEGIN/DATA/END/ABORT`). Prebuilt images: [Releases](https://github.com/gusgusflying/Pyroigniter/releases).
+>
 
 > **v1.4 adds:** a new screen (Heltec). There's a start-up animation (burst, then "PyroLink", firmware, Wi-Fi channel and "PRG = ABORT ALL"). Then:
 > - **Status line:** icons for PC connected, LoRa (steady = LoRa only, blinking = auto backup) and show clock running, with the box count and Wi-Fi channel on the right.
