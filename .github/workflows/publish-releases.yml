@@ -1,0 +1,92 @@
+# Publishes GitHub Releases from a temporary `release-assets` branch.
+#
+# The branch holds releases.json and the built, signed files under assets/. Files over GitHub's
+# 100 MB limit are split into <name>.part-aa, -ab, ... and joined here. Each release is created once
+# (existing tags are skipped), every upload is checked against its SHA-256, and the branch is deleted
+# when everything is published.
+name: Publish releases
+
+on:
+  push:
+    branches: [release-assets]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release-assets
+
+      - name: Join split files
+        working-directory: assets
+        run: |
+          shopt -s nullglob
+          for first in *.part-aa; do
+            name="${first%.part-aa}"
+            cat "$name".part-* > "$name"
+            rm "$name".part-*
+            echo "joined $name"
+          done
+
+      - name: Check every file against releases.json
+        run: |
+          python3 - <<'EOF'
+          import json, hashlib, sys
+          bad = 0
+          for r in json.load(open("releases.json")):
+              for f in r["files"]:
+                  h = hashlib.sha256(open("assets/" + f["name"], "rb").read()).hexdigest()
+                  if h != f["sha256"]:
+                      print("SHA-256 mismatch:", f["name"]); bad += 1
+          sys.exit(bad)
+          EOF
+
+      - name: Create releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, subprocess, tempfile
+          repo = os.environ["REPO"]
+          def gh(*a, check=True):
+              return subprocess.run(["gh", *a, "-R", repo], check=check, capture_output=True, text=True)
+          for r in json.load(open("releases.json")):
+              if gh("release", "view", r["tag"], check=False).returncode == 0:
+                  print("exists:", r["tag"]); continue
+              with tempfile.NamedTemporaryFile("w", delete=False, suffix=".md") as n:
+                  n.write(r["body"])
+              args = ["release", "create", r["tag"], *["assets/" + f["name"] for f in r["files"]],
+                      "--target", r["commit"], "--title", r["title"], "--notes-file", n.name,
+                      "--latest=" + ("true" if r.get("latest") else "false")]
+              p = gh(*args, check=False)
+              print(p.stdout, p.stderr)
+              if p.returncode: raise SystemExit("failed: " + r["tag"])
+              print("created:", r["tag"])
+          EOF
+
+      - name: Verify uploads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/dl
+          python3 - <<'EOF'
+          import json, hashlib, os, subprocess, sys
+          repo = os.environ["GITHUB_REPOSITORY"]; bad = 0
+          for r in json.load(open("releases.json")):
+              d = "/tmp/dl/" + r["tag"]; os.makedirs(d, exist_ok=True)
+              subprocess.run(["gh", "release", "download", r["tag"], "-R", repo, "-D", d, "--clobber"], check=True)
+              for f in r["files"]:
+                  h = hashlib.sha256(open(d + "/" + f["name"], "rb").read()).hexdigest()
+                  ok = h == f["sha256"]; bad += not ok
+                  print(("OK  " if ok else "BAD ") + r["tag"] + "/" + f["name"])
+          sys.exit(bad)
+          EOF
+
+      - name: Delete the release-assets branch
+        if: success()
+        run: git push origin --delete release-assets
