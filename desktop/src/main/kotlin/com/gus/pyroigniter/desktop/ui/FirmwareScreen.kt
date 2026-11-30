@@ -58,12 +58,10 @@ fun FirmwarePanel(state: AppState) {
             TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide network settings" else "Network settings") }
         }
         if (u.netKeyHex == BuildConfig.DEFAULT_KEY) DefaultKeyWarning { showSettings = true }
-        Text("This app carries box firmware ${Bundle.box} and PyroLink firmware ${Bundle.link}. Plug a box or the PyroLink in by USB " +
-             "and it shows up here.", color = Muted, fontSize = 12.sp)
         when (u.toolchainReady) {
             null -> Text("Checking the compiler…", color = Muted, fontSize = 12.sp)
             false -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Updating needs the Arduino compiler + ESP32 package (one-time: ~1.2 GB download, ~4 GB on disk, kept in the app's own folder).",
+                Text("Updates need the compiler (one-time, ~1.2 GB download).",
                      color = Amber, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Button(onClick = { u.installToolchain() }, enabled = u.busy == null) { Text("Install compiler") }
             }
@@ -92,7 +90,7 @@ fun FirmwarePanel(state: AppState) {
             }
         }
         u.radioBoxesNeedingUpdate.filter { b -> u.devices.none { it.kind == DevKind.BOX && it.boxNo == b.no } }.takeIf { it.isNotEmpty() }?.let { l ->
-            Text("Over the radio (through the PyroLink, no USB cable):", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("Over the radio:", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             l.forEach { b ->
                 val why = u.radioBlocker(b.no)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -105,7 +103,7 @@ fun FirmwarePanel(state: AppState) {
                 }
             }
         }
-        if (f.anyLive) Text("Firmware checks and updates wait until nothing is armed.", color = Muted, fontSize = 12.sp)
+        if (f.anyLive) Text("Updates wait until nothing is armed.", color = Muted, fontSize = 12.sp)
         if (showSettings) NetworkSettings(state)
         JobPanel(u)
     }
@@ -132,13 +130,9 @@ private fun RadioUpdateDialog(state: AppState, no: Int, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(500.dp)) {
                 Text("Now ${b?.release ?: "?"} · ${Board.of(b?.hw)?.label ?: "board ?"} · ${cfg.channels} channels", color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 OutlinedTextField(passkey, { passkey = it.filter(Char::isDigit).take(6) }, singleLine = true, label = { Text("Bluetooth passkey") }, modifier = Modifier.width(170.dp))
-                Text("The box keeps its passkey only if it's the same one here (it's built into the firmware).", color = Muted, fontSize = 12.sp)
-                if (passkey == "482913") Text("⚠ 482913 is the default passkey from the public source code.", color = Red, fontSize = 12.sp)
+                if (passkey == "482913") Text("⚠ Default passkey.", color = Red, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(keyOut, onCheckedChange = { keyOut = it }); Text("The arm key is OUT (and stays out).") }
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(noMatches, onCheckedChange = { noMatches = it }); Text("No e-matches are connected to this box.") }
-                Text("The app compiles Box $no's firmware, and the PyroLink sends it over ESP-NOW (about 1–3 minutes). The box checks the whole " +
-                     "image before switching, then restarts. If it can't link back within 2 minutes it returns to its old firmware by itself. " +
-                     "Nothing on this box can be armed while it updates. Keep it in range.", color = Muted, fontSize = 12.sp)
                 problems.forEach { Text(it, color = Amber, fontSize = 12.sp) }
             }
         },
@@ -198,8 +192,7 @@ private fun JobPanel(u: com.gus.pyroigniter.desktop.firmware.FirmwareUpdater) {
 internal fun DefaultKeyWarning(onFix: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Red.copy(alpha = 0.15f)).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("⚠ Your network key is the default one, which is published with the source code on GitHub. Anyone with it could " +
-             "send commands to your boxes. Make a new random key (Network settings) and update every board (PyroLink and all boxes) with it.",
+        Text("⚠ Default network key (public on GitHub). Make a new key and update every board.",
              color = Red, fontSize = 12.sp, modifier = Modifier.weight(1f))
         OutlinedButton(onClick = onFix) { Text("Network settings") }
     }
@@ -212,9 +205,6 @@ internal fun NetworkSettings(state: AppState) {
     var key by remember { mutableStateOf(u.netKeyHex) }
     var ch by remember { mutableStateOf(u.wifiChannel.toString()) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Every board (PyroLink and every box) must be built with the same network key and Wi-Fi channel, or they won't talk to each " +
-             "other. If you flashed boards from the Arduino IDE, use the key from your PyroNet.h. The default is the one PyroNet.h ships with.",
-             color = Muted, fontSize = 12.sp)
         OutlinedTextField(key, { key = it.trim().lowercase() }, singleLine = true, label = { Text("Network key (64 hex characters)") },
                           textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                           modifier = Modifier.fillMaxWidth())
@@ -226,7 +216,7 @@ internal fun NetworkSettings(state: AppState) {
             Button(onClick = { u.netKeyHex = key; u.wifiChannel = ch.toInt(); state.saveSettings() }, enabled = ok &&
                    (key != u.netKeyHex || ch != u.wifiChannel.toString())) { Text("Save") }
         }
-        if (key != BuildConfig.DEFAULT_KEY) Text("Custom key: re-flash EVERY board (PyroLink and all boxes) with it.", color = Amber, fontSize = 12.sp)
+        if (key != BuildConfig.DEFAULT_KEY) Text("Re-flash every board with this key.", color = Amber, fontSize = 12.sp)
     }
 }
 
@@ -256,7 +246,7 @@ private fun UpdateDialog(state: AppState, d: UsbDevice, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(500.dp)) {
                 Text("${d.path} · now ${d.release ?: "older / unknown"}", color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 if (d.kind == DevKind.UNKNOWN || d.release == null) {
-                    Text("This board didn't say what it is (firmware too old or not PyroIgniter). Pick:", fontSize = 13.sp)
+                    Text("Board not identified. Pick:", fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("Box", selected = kind == DevKind.BOX) { kind = DevKind.BOX }
                         Pill("PyroLink", selected = kind == DevKind.LINK) { kind = DevKind.LINK }
@@ -272,9 +262,7 @@ private fun UpdateDialog(state: AppState, d: UsbDevice, onClose: () -> Unit) {
                         Pill("8 ch", selected = channels == 8) { channels = 8 }
                         Pill("16 ch", selected = channels == 16, enabled = board != Board.HELTEC) { channels = 16 }
                     }
-                    if (passkey == "482913") Text("⚠ 482913 is the default passkey from the public source code: pick your own 6 digits.", color = Red, fontSize = 12.sp)
-                    Text("The passkey is what the phone asks for when pairing. A box keeps its number and passkey only if you enter the same ones here.",
-                         color = Muted, fontSize = 12.sp)
+                    if (passkey == "482913") Text("⚠ Default passkey: pick your own 6 digits.", color = Red, fontSize = 12.sp)
                     if (d.boxNo != null && boxNo.toIntOrNull() != d.boxNo) Text("⚠ Renumbering Box ${d.boxNo} to Box $boxNo.", color = Amber, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(keyOut, onCheckedChange = { keyOut = it }); Text("The arm key is OUT.")
@@ -283,9 +271,8 @@ private fun UpdateDialog(state: AppState, d: UsbDevice, onClose: () -> Unit) {
                         Checkbox(noMatches, onCheckedChange = { noMatches = it }); Text("No e-matches are connected to this box.")
                     }
                 }
-                if (kind == DevKind.LINK && d.inUse) Text("The app will disconnect from this PyroLink first.", color = Amber, fontSize = 12.sp)
-                Text("Network key ${if (u.netKeyHex == BuildConfig.DEFAULT_KEY) "(default)" else "(custom)"} and Wi-Fi channel ${u.wifiChannel} " +
-                     "from Network settings are built in. Takes 1–3 minutes. Don't unplug the board.", color = Muted, fontSize = 12.sp)
+                if (kind == DevKind.LINK && d.inUse) Text("Disconnects from this PyroLink first.", color = Amber, fontSize = 12.sp)
+                Text("Don't unplug the board.", color = Muted, fontSize = 12.sp)
                 problems.forEach { Text(it, color = Amber, fontSize = 12.sp) }
             }
         },

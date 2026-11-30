@@ -122,7 +122,7 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
         if (!needsUpdate(d)) return
         val key = "${d.path}:${d.kind}:${d.release}"
         if (!alerted.add(key)) return
-        fire.say("⬆ New firmware ${Bundle.releaseFor(d.kind)} for ${d.name} on ${d.path} (it has ${d.release ?: "an older version"}) — open the Fire panel → Firmware to update")
+        fire.say("⬆ New firmware ${Bundle.releaseFor(d.kind)} for ${d.name} on ${d.path} (has ${d.release ?: "older"}) · Settings → Firmware updates")
     }
 
     private fun radioAlerts() {
@@ -198,9 +198,9 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
             if (ok) prog(1f, "Done", "")
             val want = Bundle.releaseFor(kind)
             lastResult = when {
-                !ok -> "✗ $what update failed — see the output. The board still has its old firmware (or none: run the update again)."
+                !ok -> "✗ $what update failed. See the output."
                 confirmed?.release == want -> "✓ $what updated to $want"
-                else -> "⚠ Uploaded, but $what didn't report $want yet (reported ${confirmed?.release ?: "nothing"}). Unplug it and plug it back in."
+                else -> "⚠ Uploaded, but $what reports ${confirmed?.release ?: "nothing"}. Unplug it and plug it back in."
             }
             fire.say(lastResult!!)
             saveLog()
@@ -292,7 +292,7 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
                 } ?: false
                 ok = back
                 lastResult = if (back) "✓ $what updated to ${Bundle.box} over the radio"
-                             else "⚠ $what took the firmware but hasn't linked back yet. If it doesn't within 2 minutes it goes back to its old firmware by itself."
+                             else "⚠ $what hasn't linked back yet. Without a link it returns to its old firmware after 2 minutes."
             } catch (e: RadioOta.Failed) {
                 out("✗ ${e.message}")
                 lastResult = "✗ $what radio update failed: ${e.message}. It keeps its old firmware."

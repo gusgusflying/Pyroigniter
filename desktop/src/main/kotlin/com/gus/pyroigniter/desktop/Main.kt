@@ -113,8 +113,7 @@ fun main() = application {
             }
             Menu("Help") {
                 Item("How the planner and firing work") {
-                    val file = File.createTempFile("pyroigniter-help", ".html")
-                    file.writeText(HELP_HTML); openInBrowser(state, file)
+                    showHelp(state)
                 }
             }
         }
@@ -159,31 +158,3 @@ private fun handleKey(state: AppState, e: KeyEvent): Boolean {
         else -> false
     }
 }
-
-private val HELP_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>PyroIgniter help</title>
-<style>body{font:14px/1.5 system-ui,Segoe UI,Arial;max-width:760px;margin:30px auto;padding:0 16px}code{background:#eee;padding:1px 4px}</style></head><body>
-<h1>PyroIgniter (desktop)</h1>
-<p>Plan shows, fire single channels, and run shows in time with their music. The desktop reaches the boxes through a
-<b>PyroLink</b>: an ESP32 plugged in over USB that talks to every v4 box over 2.4 GHz. The phone app still works with
-the same boxes over Bluetooth; whichever one arms a box controls it until it is safe again.</p>
-<h2>Running a show with music</h2>
-<ol><li>Plug in the PyroLink, open <b>Firing → Fire panel</b>, pick its serial port and Connect. Your boxes appear within a second or two.</li>
-<li>Open the show and go to the <b>Player</b> tab (<code>Ctrl+4</code>). Check the music track and "Music starts at show time" (set on the Timeline).</li>
-<li><b>Upload</b> → turn <b>Safety off</b> → <b>Arm</b> → <b>Start show</b> and confirm the area is clear.</li>
-<li>The countdown runs on every box. The music starts at the planned point, and from then on the PyroLink's clock follows the music:
-every box gets the clock 20 times a second and reports back how far off it was (the timing check).</li></ol>
-<p><b>Esc</b>, the red <b>ABORT</b> button, or the PyroLink's own PRG/BOOT button stop every box at once. If this program
-closes, hangs or the USB cable comes out, the PyroLink tells every box within 3 s and they disarm.</p>
-<h2>Speaker delay</h2><p>Bluetooth speakers play 150–250 ms late. Set the Player's speaker delay so the cues match what you hear. Wired speakers: 0.</p>
-<h2>How the planner thinks</h2>
-<ul><li><b>Effect starts at</b>: when you want it to go off (show clock).</li>
-<li><b>Built-in fuse time</b>: the item's own fuse, from lighting to effect. Time a spare of the same product.</li>
-<li><b>Fire time</b> of a channel = the earliest (effect time − built-in fuse) among its effects.</li>
-<li>Later effects on the same channel are chained with delay fuse: cut length = (light time − fire time) ÷ burn rate + splice allowance.</li>
-<li>If the opener must be lit before show time 0, the board clock is shifted so T=0 is the first cue.</li>
-<li>Each box fires no more than 4 channels at once (fuse guard); extra cues fire up to 0.5 s late and are flagged.</li></ul>
-<p>Set the burn rate from a test burn of your own roll. Every timing in the plan depends on it.</p>
-<h2>Timeline</h2>
-<ul><li>Drag a product from Effects onto the timeline, double-click it, or pick it and press <code>P</code> (also works while the music plays, to place on the beat).</li>
-<li><code>Space</code> play/stop · <code>←/→</code> nudge 0.1 s (<code>Shift</code> 1 s) · <code>Del</code> delete · <code>Ctrl+D</code> duplicate · <code>Ctrl+C/V</code> copy/paste at cursor · <code>Ctrl+Z/Y</code> undo/redo · <code>Ctrl+scroll</code> zoom.</li></ul>
-</body></html>"""

@@ -112,7 +112,6 @@ fun FireOverlay(state: AppState) {
                     }
                 }
             }
-            Text("Click to add or remove channels. Only channels with continuity on an armed box can be picked.", color = Muted, fontSize = 12.sp)
 
             if (f.firing) {
                 BuzzerProgress(accent)

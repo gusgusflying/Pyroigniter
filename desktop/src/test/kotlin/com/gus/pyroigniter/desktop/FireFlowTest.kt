@@ -260,7 +260,7 @@ class FireFlowTest {
             assertTrue(f.lastResult!!.contains("complete"), f.lastResult)
             assertEquals(FireCheck.CONFIRMED, f.boxes.first { it.no == 1 }.checks[1])
             assertEquals(FireCheck.CLOSED, f.boxes.first { it.no == 2 }.checks[1])
-            assertTrue(f.log.any { "Box 2 ch 1 fired — still shows continuity" in it.text }, f.log.joinToString("\n"))
+            assertTrue(f.log.any { "Box 2 ch 1 fired, still shows continuity" in it.text }, f.log.joinToString("\n"))
             f.dryRunMatches(1, true); f.dryRunMatches(2, true)  // new matches
         }
         delay(300)

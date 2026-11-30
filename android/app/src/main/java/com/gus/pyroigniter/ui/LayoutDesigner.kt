@@ -259,9 +259,8 @@ fun LayoutDesigner(show: Show, vm: IgniterViewModel, onClose: () -> Unit) {
         if (placing != null) {
             Text("Tap the map to place: ${unplaced.firstOrNull { it.first == placing }?.second ?: ""}", color = Amber, fontSize = 13.sp)
         } else if (unplaced.isNotEmpty()) {
-            Text("Not on the map yet — tap one, then tap the map (or Auto-place). Drag anything to move it.", color = Muted, fontSize = 11.sp)
+            Text("Not placed: tap one, then the map.", color = Muted, fontSize = 11.sp)
         } else {
-            Text("Everything is placed. Drag to move; tap to see distances.", color = Muted, fontSize = 11.sp)
         }
         if (unplaced.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -323,8 +322,6 @@ private fun SizeDialog(lay: SiteLayout, onDismiss: () -> Unit, onSave: (SiteLayo
                 NumberField("Depth (back → audience)", d, { d = it }, Modifier.fillMaxWidth(), suffix = "m", isError = dv == null)
                 NumberField("Keep effects at least this far from the audience", min, { min = it }, Modifier.fillMaxWidth(),
                             suffix = "m", isError = mv == null)
-                Text("Use the distance on your products' labels and your local rules — the largest one in the show wins.",
-                     color = Muted, fontSize = 12.sp)
             }
         },
         confirmButton = {

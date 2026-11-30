@@ -113,7 +113,7 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
 private fun DryRunStrip() {
     Row(Modifier.fillMaxWidth().background(DryRunPurple).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("DRY RUN  ·  simulated boxes only — nothing is connected and nothing can fire",
+        Text("DRY RUN · simulated boxes",
              color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
@@ -126,9 +126,8 @@ private fun DryRunDialog(ui: UiState, vm: IgniterViewModel, onClose: () -> Unit)
         title = { Text("Dry run mode") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Practise the whole app with pretend boxes. Every checklist passes, " +
-                     "shows upload and count down, and channels \"fire\" — all inside the phone.")
-                Text("Turning it on disarms and disconnects any real boxes, and scanning is blocked until you turn it off.",
+                Text("Pretend boxes inside the phone. Nothing real fires.")
+                Text("Disconnects real boxes.",
                      color = Muted, fontSize = 13.sp)
                 Text("Simulated boxes", color = Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,6 +151,7 @@ private fun DryRunDialog(ui: UiState, vm: IgniterViewModel, onClose: () -> Unit)
 private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, modifier: Modifier) {
     var menu by remember { mutableStateOf(false) }
     var dryDialog by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf(false) }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.Canvas(Modifier.size(30.dp)) { drawBurst(1f) }
         HSpace(10.dp)
@@ -201,9 +201,11 @@ private fun Header(ui: UiState, vm: IgniterViewModel, store: com.gus.pyroigniter
                     onClick = { menu = false; dryDialog = true },
                 )
                 store.MenuItems { menu = false }
+                DropdownMenuItem(text = { Text("Help") }, onClick = { menu = false; help = true })
             }
         }
     }
     if (dryDialog) DryRunDialog(ui, vm) { dryDialog = false }
+    if (help) HelpScreen { help = false }
     store.Dialogs(ui)
 }

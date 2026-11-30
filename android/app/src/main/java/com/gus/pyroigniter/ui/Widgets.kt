@@ -77,7 +77,6 @@ fun CountdownPicker(seconds: Int, enabled: Boolean, onChange: (Int) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SectionTitle("Countdown")
-                Text("Boxes beep every 10 s, then every second for the last 10", color = Muted, fontSize = 12.sp)
             }
             val step = if (seconds > 60) 15 else if (seconds > 30) 5 else 1
             Chip("−", false, enabled) { onChange(seconds - step) }

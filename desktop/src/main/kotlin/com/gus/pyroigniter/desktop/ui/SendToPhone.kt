@@ -34,9 +34,7 @@ fun SendToPhoneDialog(state: AppState) {
         title = { Text("Send “${show?.name ?: "show"}” to the phone") },
         text = {
             Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Plug a PyroIgniter box into this computer by USB and click Send. The show waits inside the box; " +
-                     "the next time the phone app connects to that box over Bluetooth, it offers to import it. " +
-                     "No internet or network is used, and sending can't arm or fire anything.", color = Muted, fontSize = 13.sp)
+                Text("Plug a box in by USB and click Send. The phone picks the show up from the box.", color = Muted, fontSize = 13.sp)
                 if (ph.boxes.isEmpty()) Text(if (ph.probing) "Checking what's plugged in…" else "No box on USB yet. Plug one in with a data USB cable.",
                                              color = Amber, fontSize = 14.sp)
                 ph.boxes.forEach { d ->
@@ -57,8 +55,6 @@ fun SendToPhoneDialog(state: AppState) {
                 }
                 if (ph.sending != null) LinearProgressIndicator(progress = { ph.progress }, modifier = Modifier.fillMaxWidth())
                 ph.result?.let { Text(it, color = if (ph.ok) Green else Red, fontSize = 13.sp) }
-                Text("A box holds one show for the phone at a time; sending again replaces it. The phone clears it once imported.",
-                     color = Muted, fontSize = 11.sp)
             }
         },
         confirmButton = { TextButton(onClick = { ph.dialogOpen = false }, enabled = ph.sending == null) { Text("Close") } },

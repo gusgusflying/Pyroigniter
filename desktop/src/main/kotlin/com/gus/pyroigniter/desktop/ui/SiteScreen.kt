@@ -98,7 +98,7 @@ fun SiteScreen(state: AppState) {
             }
             CommitField(state, fmtNum(lay.minAudienceM), { v -> v.toDoubleOrNull()?.let { d -> state.edit { it.copy(layout = it.layout.copy(minAudienceM = d)) } } },
                         label = "Keep-clear distance from the audience", suffix = "m", isValid = { (it.toDoubleOrNull() ?: -1.0) >= 0 })
-            Text("Set this from your products' labels and local rules. The audience is along the bottom edge.", color = Muted, fontSize = 11.sp)
+            Text("Audience along the bottom edge.", color = Muted, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { state.edit { it.copy(layout = it.layout.autoPlace(it)) } }, modifier = Modifier.weight(1f)) { Text("Auto-place") }
                 OutlinedButton(onClick = { state.edit { it.copy(layout = SiteLayout(lay.widthM, lay.depthM, lay.minAudienceM)) }; state.layoutSelection = null },
@@ -128,7 +128,7 @@ fun SiteScreen(state: AppState) {
                 }
                 OutlinedButton(onClick = { state.edit { it.copy(layout = withPos(it.layout, sel, null)) }; state.layoutSelection = null },
                                modifier = Modifier.fillMaxWidth()) { Text("Take off map") }
-            } else Text("Click anything on the map to see its distances. Drag to move it (0.5 m grid).", color = Muted, fontSize = 12.sp)
+            } else Text("Click an item to see its distances.", color = Muted, fontSize = 12.sp)
 
             HorizontalDivider(color = Line)
             val tray = buildList {
@@ -138,7 +138,7 @@ fun SiteScreen(state: AppState) {
             }
             SectionTitle("Not on the map (${tray.size})")
             if (tray.isEmpty()) Text("Everything is placed.", color = Muted, fontSize = 12.sp)
-            else Text("Click one, then click the map to put it there.", color = Muted, fontSize = 11.sp)
+            else Text("Click one, then click the map.", color = Muted, fontSize = 11.sp)
             tray.forEach { k ->
                 val on = placing == k
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (on) Accent.copy(alpha = 0.2f) else CardBg2)

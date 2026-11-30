@@ -39,46 +39,6 @@ import com.gus.pyroigniter.desktop.firmware.Bundle
 import com.gus.pyroigniter.desktop.firmware.DevKind
 
 // ===================================================================== Connect tab
-@Composable
-fun ConnectTab(state: AppState) {
-    val f = state.fire
-    val u = state.firmware
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state.autoConnecting) Panel {
-                Text("Looking for a PyroLink on the USB ports…", color = Accent, fontSize = 14.sp)
-                LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = CardBg2)
-            }
-            ConnectionPanel(state)
-            if (f.connected) Panel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Connected" + (f.linkRelease?.let { " · PyroLink $it" } ?: "") + " · ${f.boxes.count { it.online }} box(es)",
-                         color = Green, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Button(onClick = { f.panelTab = PanelTab.FIRE }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Go to Fire") }
-                }
-            }
-            Panel {
-                SectionTitle("Boards on USB")
-                if (u.devices.isEmpty()) Text("None. Plug the PyroLink in with a data USB cable.", color = Muted, fontSize = 13.sp)
-                u.devices.forEach { d ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (!d.checked) "${d.path} — checking…" else "${d.name} · ${d.board?.label ?: "board ?"} · ${d.release ?: "old firmware"}",
-                             color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(d.path, color = Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                        if (d.kind == DevKind.LINK && !d.inUse && !f.connected)
-                            Button(onClick = { f.refreshPorts(); f.portPath = d.path; f.connect(d.path); state.saveSettings() }) { Text("Connect") }
-                        if (u.needsUpdate(d)) OutlinedButton(onClick = { state.settingsSection = SettingsSection.FIRMWARE; f.panelTab = PanelTab.SETTINGS }) {
-                            Text("⬆ Update")
-                        }
-                    }
-                }
-                Text("A box plugged in by USB can be updated, but the desktop fires through the PyroLink only.", color = Muted, fontSize = 12.sp)
-            }
-        }
-        LogPanel(f, Modifier.width(380.dp).fillMaxHeight())
-    }
-}
-
 // ===================================================================== Settings tab
 @Composable
 fun SettingsTab(state: AppState) {
@@ -125,8 +85,6 @@ private fun PlayerSettingsPanel(state: AppState) {
             if (!locked) CommitField(state, state.audioLatencyMs.toString(), { v -> v.toIntOrNull()?.let { state.audioLatencyMs = it.coerceIn(0, 1000); state.saveSettings() } },
                         label = "Speaker delay", suffix = "ms", width = 140, isValid = { (it.toIntOrNull() ?: -1) in 0..1000 })
         }
-        Text("Countdown: how long every box counts down before T=0 (5–600 s).", color = Muted, fontSize = 12.sp)
-        Text("Speaker delay: how far the sound lags. 0 for wired speakers, ~150–250 ms for Bluetooth speakers.", color = Muted, fontSize = 12.sp)
         if (locked) Text("Speaker delay can't be changed during a show.", color = Amber, fontSize = 12.sp)
     }
 }
@@ -142,9 +100,6 @@ private fun AppUpdatePanel(state: AppState) {
         Text("Running PyroIgniter ${a.running}" + if (a.runningUpdate) " (update, installed app is ${a.installed})" else "",
              color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text("Carries box firmware ${Bundle.box} and PyroLink firmware ${Bundle.link}.", color = Muted, fontSize = 12.sp)
-        Text("The app checks GitHub (gusgusflying/pyroigniter) for a newer version every time it starts, and every 6 hours while it's open. " +
-             "Updates are small files: no reinstall, no password; your shows and settings stay. The installed app is kept, so you can always go back.",
-             color = Muted, fontSize = 12.sp)
         a.online?.let { u ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -162,7 +117,7 @@ private fun AppUpdatePanel(state: AppState) {
             }
         }
         a.onlineNeedsInstaller?.let { n ->
-            Text("PyroIgniter ${n.version} is out, but it needs the full installer (newer app libraries): download it from ${com.gus.pyroigniter.desktop.update.AppUpdates.REPO_PAGE}",
+            Text("PyroIgniter ${n.version} needs the full installer: ${com.gus.pyroigniter.desktop.update.AppUpdates.REPO_PAGE}",
                  color = Amber, fontSize = 13.sp)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -193,6 +148,5 @@ private fun AppUpdatePanel(state: AppState) {
                 Text("or it applies the next time you open the app.", color = Muted, fontSize = 12.sp)
             }
         }
-        Text("A new full installer is only needed when an update says it needs newer app libraries.", color = Muted, fontSize = 11.sp)
     }
 }

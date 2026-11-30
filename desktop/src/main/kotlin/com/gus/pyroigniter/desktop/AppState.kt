@@ -86,15 +86,15 @@ class AppState(val storage: Storage = Storage()) {
         } finally { autoConnecting = false }
         firmware.start()
         if (firmware.netKeyHex == com.gus.pyroigniter.desktop.firmware.BuildConfig.DEFAULT_KEY)
-            fire.say("⚠ Security: your boards use the default network key, which is public on GitHub — Settings → Firmware updates → Network settings")
+            fire.say("⚠ Default network key in use · Settings → Firmware updates → Network settings")
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { appUpdates.scanDownloads() }
-        appUpdates.available?.let { fire.say("⬆ App update ${it.version} found in ${it.file.parent} — Settings → App updates to install it") }
+        appUpdates.available?.let { fire.say("⬆ App update ${it.version} found · Settings → App updates") }
         // Online: on every start, then every 6 hours while the app stays open.
         while (true) {
             val u = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { appUpdates.checkOnline() }
             if (u != null && appUpdates.available == null && u.version != announcedOnline) {
                 announcedOnline = u.version
-                fire.say("⬆ PyroIgniter ${u.version} is available — Settings → App updates → Download & install")
+                fire.say("⬆ PyroIgniter ${u.version} available · Settings → App updates")
             }
             appUpdates.onlineNeedsInstaller?.let { n ->
                 if (n.version != announcedOnline) { announcedOnline = n.version; fire.say("⬆ PyroIgniter ${n.version} is out — it needs the full installer: ${com.gus.pyroigniter.desktop.update.AppUpdates.REPO_PAGE}") }

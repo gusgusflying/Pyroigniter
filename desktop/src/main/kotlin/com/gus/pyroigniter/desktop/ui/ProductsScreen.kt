@@ -86,12 +86,7 @@ fun ProductsScreen(state: AppState) {
             }
             imported?.let { Text(it, color = Accent, fontSize = 12.sp) }
             if (state.catalog.isEmpty()) Panel {
-                SectionTitle("Bring in your product lists")
-                Text("Import a supplier's price list or your own spreadsheet (save it from Excel as CSV, or \"Unicode Text\"). Columns are matched by name: " +
-                     "Description / Name, Part Number, Manufacturer, Type or Category, Shots or Tubes, Prefire / Fuse Delay / Lift, Duration, Size. " +
-                     "Finale 3D inventory exports work as they are.", color = Muted, fontSize = 13.sp)
-                Text("No public list of consumer product timings exists: suppliers publish shots and duration, rarely fuse delay. Time a spare of each product " +
-                     "(light to first effect) and enter it with Time it; your numbers always win over a list's.", color = Amber, fontSize = 12.sp)
+                SectionTitle("No products yet")
             }
             if (list.isNotEmpty()) Row(Modifier.padding(horizontal = 10.dp)) {
                 listOf("Name" to 3f, "Maker · part" to 2f, "Shots" to 0.7f, "Fuse delay" to 1f, "Duration" to 1f, "Source" to 1.6f, "" to 1.6f).forEach { (h, w) ->
@@ -152,7 +147,7 @@ private fun TimeItDialog(state: AppState, c: CatalogItem, onClose: () -> Unit) {
     val d = delay.replace(',', '.').toDoubleOrNull()
     AlertDialog(onDismissRequest = onClose, title = { Text("Time ${c.name}") }, containerColor = CardBg,
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Light the fuse of a spare and time it to the first effect (lift included). Your numbers replace the list's.", color = Muted, fontSize = 13.sp)
+            Text("Light to first effect, lift included.", color = Muted, fontSize = 13.sp)
             OutlinedTextField(delay, { delay = it }, singleLine = true, label = { Text("Fuse delay (s)") })
             OutlinedTextField(dur, { dur = it }, singleLine = true, label = { Text("Duration (s)") })
         } },
@@ -173,8 +168,6 @@ private fun FuseTypesPanel() {
                 Text(f.display, color = FlameColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text("Typical rates from makers' listings; they vary roll to roll. Pick the type in each show's rig settings, then time 12 in of your own roll and enter that rate.",
-             color = Amber, fontSize = 11.sp)
     }
 }
 
@@ -202,7 +195,5 @@ private fun IgnitersPanel(state: AppState) {
                 Text(m.note, color = Muted, fontSize = 11.sp)
             }
         }
-        Text("Worst case: each match at its highest resistance. Figures from the makers' / sellers' spec sheets; check the sheet in your box of matches.",
-             color = Muted, fontSize = 11.sp)
     }
 }

@@ -78,8 +78,6 @@ fun AdvancedPreShow(ui: UiState, vm: IgniterViewModel, show: Show, plan: Plan) {
                     t.trim().toIntOrNull()?.let { vm.setSpeakerDelay(it) }
                 }, modifier = Modifier.weight(0.7f), suffix = "ms", isError = delayText.trim().toIntOrNull() !in 0..1000)
             }
-            Text("Show time 0 = the start of your timeline. Speaker delay: 0 for the phone speaker or a cable, " +
-                 "about 150–250 ms for Bluetooth speakers.", color = Muted, fontSize = 12.sp)
         }
     }
 
@@ -101,8 +99,6 @@ fun AdvancedPreShow(ui: UiState, vm: IgniterViewModel, show: Show, plan: Plan) {
                 Text(txt, color = col, fontSize = 13.sp)
             }
         }
-        Text("During the show the phone measures every box's clock against the show clock about 4× a second " +
-             "and corrects it (and locks the show clock to the music while it plays).", color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -140,7 +136,7 @@ fun AdvancedLive(ui: UiState, vm: IgniterViewModel, plan: Plan) {
                 Text(txt, color = col, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
             }
         }
-        Text("± = how far the box's clock was from the show clock at the last check, before it was corrected.",
+        Text("± = clock error at the last check",
              color = Muted, fontSize = 11.sp)
     }
 }

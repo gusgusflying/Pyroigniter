@@ -103,8 +103,6 @@ fun PlanScreen(state: AppState) {
                     OutlinedButton(onClick = { state.tab = EditorTab.SITE }) { Text(if (show.layout.effects.isEmpty()) "Design layout" else "Edit layout") }
                 }
                 if (show.layout.effects.isEmpty() && show.layout.boxes.isEmpty())
-                    Text("Lay out where each box, each effect and you will be on a 2D map of the site, with your keep-clear distance from the audience and lead-wire lengths.",
-                         color = Muted, fontSize = 13.sp)
                 else SiteMap(state, interactive = false, modifier = Modifier.fillMaxWidth().height(260.dp))
             }
 
@@ -139,8 +137,6 @@ fun PlanScreen(state: AppState) {
                     }
                 }
             }
-            Text("To fire this show, use the Player tab (Ctrl+4) with a PyroLink plugged in, or export it (File → Export show) and fire it from the phone.",
-                 color = Muted, fontSize = 12.sp)
         }
     }
 }

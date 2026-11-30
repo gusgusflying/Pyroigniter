@@ -139,7 +139,7 @@ private fun PreShow(ui: UiState, plan: Plan, vm: IgniterViewModel) {
                    colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color.Black)) {
                 Text(if (showBoxes.size > 1) "ARM ${showBoxes.size} BOXES" else "ARM", fontSize = 20.sp, fontWeight = FontWeight.Black)
             }
-            Text("Boxes stay armed for 60 s without activity — arm right before you start.", color = Muted, fontSize = 12.sp)
+            Text("Boxes disarm after 60 s idle.", color = Muted, fontSize = 12.sp)
         }
     }
 

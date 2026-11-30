@@ -67,7 +67,7 @@ fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) {
 
         if (ui.boxes.isNotEmpty()) {
             if (ui.duplicateNumbers.isNotEmpty()) Panel {
-                Text("⚠ Two boxes are set to Box ${ui.duplicateNumbers.joinToString()}. Tap ••• on one to renumber it.",
+                Text("⚠ Two boxes are Box ${ui.duplicateNumbers.joinToString()}. Renumber one (⋮).",
                      color = Amber, fontSize = 14.sp)
             }
             SafetySwitch(ui.safetyOn, enabled = true, onChange = vm::setSafety)
@@ -100,8 +100,7 @@ private fun ConnectPanel(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) 
     if (ui.dryRun) {
         Panel {
             SectionTitle("Dry run")
-            Text("These boxes are simulated: key in, every channel connected, nothing real fires. " +
-                 "Turn Dry run off from the ⋮ menu to scan for real boxes.", color = DryRunLight, fontSize = 13.sp)
+            Text("Simulated boxes. Turn Dry run off in the ⋮ menu to scan.", color = DryRunLight, fontSize = 13.sp)
         }
         return
     }
@@ -136,9 +135,6 @@ private fun ConnectPanel(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) 
                     Text("Connect", color = Accent, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Text("Name each box with its number at the end (PyroIgniter-1, PyroIgniter-2 …) and the app numbers " +
-                 "them for you. First connection to a box asks for its PIN — the BLE_PASSKEY in its firmware.",
-                 color = Muted, fontSize = 12.sp)
         }
     }
 }
@@ -196,9 +192,9 @@ private fun BoxCard(ui: UiState, b: BoxState, vm: IgniterViewModel, mode: FireMo
         if (!b.connected) return@Panel
 
         RawNumbers(b)
-        if (b.board.fw < 3) Text("Old firmware on this box — flash v3 for countdown and the fuse guard.", color = Amber, fontSize = 12.sp)
-        if (b.board.batteryLow) Text("⚠ Battery low (${b.board.batPct}%) — charge or swap the firing battery", color = Red, fontSize = 12.sp)
-        if (b.board.queued > 0) Text("Fuse guard: ${b.board.queued} channel(s) waiting for a free slot", color = Amber, fontSize = 12.sp)
+        if (b.board.fw < 3) Text("Old firmware: update this box.", color = Amber, fontSize = 12.sp)
+        if (b.board.batteryLow) Text("⚠ Battery low (${b.board.batPct}%)", color = Red, fontSize = 12.sp)
+        if (b.board.queued > 0) Text("Fuse guard: ${b.board.queued} waiting", color = Amber, fontSize = 12.sp)
 
         if (!b.board.live) {
             val failing = b.armChecks(ui.safetyOn).filterNot { it.second }
@@ -339,7 +335,7 @@ private fun CountdownFirePanel(ui: UiState, vm: IgniterViewModel) {
              else "Fires " + sel.groupBy { it.box }.entries.joinToString("  ·  ") { (box, l) ->
                  "Box $box: ch ${l.joinToString(", ") { "${it.ch}" }}" } + " together at T=0",
              color = Color.White, fontSize = 14.sp)
-        if (sel.size > 4) Text("More than 4 on one box: the fuse guard staggers the extras by 0.5 s.", color = Muted, fontSize = 12.sp)
+        if (sel.size > 4) Text("Over 4 on one box: extras fire 0.5 s later.", color = Muted, fontSize = 12.sp)
         HoldButton(
             enabled = blocker == null && !ui.anyShowActive, holdMs = COUNTDOWN_HOLD_MS,
             modifier = Modifier.fillMaxWidth().height(96.dp), shape = RoundedCornerShape(18.dp),

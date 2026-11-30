@@ -1,8 +1,8 @@
 {
-  "version": "2.6.0",
-  "file": "desktop-updates/PyroIgniter-update-2.6.0.pyroupdate",
-  "size": 1498261,
-  "sha256": "e31b1bf81e2bdae05599f38e99a4ee83299c10ace3e2d1d19e576d3f3c5abd3b",
+  "version": "2.6.1",
+  "file": "desktop-updates/PyroIgniter-update-2.6.1.pyroupdate",
+  "size": 1442312,
+  "sha256": "fa007f95b6be3bb612fa3aa320ce65159e219886a56702a44156905fcea6386d",
   "deps": "3232b08b98999a28",
-  "notes": "One main page with Shows and Fire tabs. Shows: banner, show cover art, and Products and rigging (import supplier product lists as CSV and search them, time products yourself, fuse types with burn rates, igniter types with a current check). Fire: bare, raw numbers for the PyroLink and every box, and a detailed log (ms times, command round trips, raw radio lines, per-box filter, copy/save)."
+  "notes": "Cleaner screens: explanations removed from the app. New help page (? in the header, or Help menu) with how every feature works."
 }

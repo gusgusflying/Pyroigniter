@@ -118,8 +118,7 @@ private fun ShowList(ui: UiState, vm: IgniterViewModel, onShare: (String, String
             OutlinedButton(onClick = { showImport = true }) { Text("Import") }
         }
         if (ui.shows.isEmpty()) {
-            Panel { Text("No shows yet. Create one, drop effects on the timeline, and the planner works out " +
-                         "cue times, fuse lengths and how many e-matches you need.", color = Muted) }
+            Panel { Text("No shows yet.", color = Muted) }
         }
         ui.shows.forEach { s ->
             val plan = remember(s) { Planner.plan(s) }
@@ -359,9 +358,6 @@ private fun EffectsPage(ui: UiState, show: Show, vm: IgniterViewModel,
                         onNew: () -> Unit, onOpen: (VaultItem) -> Unit, onAddToTimeline: (VaultItem) -> Unit) {
     Panel {
         SectionTitle("Your effects")
-        Text("Set up each product once: its type, how long its own fuse burns before it goes off, and how long " +
-             "it lasts. Then place it on the Timeline as many times as you like. Changing it here changes every " +
-             "placement, in every show.", color = Muted, fontSize = 13.sp)
     }
     Button(onClick = onNew, modifier = Modifier.fillMaxWidth()) { Text("+ New effect") }
     if (ui.vault.isEmpty()) Text("Your vault is empty.", color = Muted)
@@ -441,7 +437,7 @@ private fun TimelinePage(
                 OutlinedButton(onClick = onGoToEffects) { Text("Set up effects") }
             }
         } else {
-            Text("Tap to add at the blue cursor · long-press and drag onto the timeline", color = Muted, fontSize = 11.sp)
+            Text("Tap: add at cursor · long-press: drag", color = Muted, fontSize = 11.sp)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ui.vault.forEach { item ->
@@ -520,7 +516,7 @@ private fun ItemSheet(initial: VaultItem, isNew: Boolean, uses: Int,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(if (isNew) "New effect" else "Edit effect", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            if (uses > 0) Text("🔗 Placed $uses× in your shows — changes apply to every one.", color = Accent, fontSize = 13.sp)
+            if (uses > 0) Text("Used $uses× · changes apply to all", color = Accent, fontSize = 13.sp)
             OutlinedTextField(it.name, { v -> it = it.copy(name = v) }, label = { Text("Name / product") },
                               singleLine = true, modifier = Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -530,15 +526,11 @@ private fun ItemSheet(initial: VaultItem, isNew: Boolean, uses: Int,
                     presets = listOf(2.0, 3.0, 5.0, 8.0)) { v -> it = it.copy(builtInDelayS = v) }
             Stepper("Effect lasts", it.durationS, step = 1.0, min = 0.5,
                     presets = listOf(5.0, 10.0, 20.0, 30.0, 60.0)) { v -> it = it.copy(durationS = v) }
-            Text("Time the fuse on a spare of the same product — it sets how early the box has to fire.",
-                 color = Muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!isNew) TextButton(onClick = onDelete) { Text("Remove from vault", color = Red) }
                 Spacer(Modifier.weight(1f))
                 Button(onClick = { onSave(it) }, enabled = it.name.isNotBlank()) { Text("Save") }
             }
-            if (!isNew && uses > 0) Text("Removing it from the vault leaves the placements already in your shows.",
-                                         color = Muted, fontSize = 11.sp)
             Spacer(Modifier.size(12.dp))
         }
     }
@@ -703,8 +695,7 @@ private fun RigDialog(initial: RigSettings, onDismiss: () -> Unit, onSave: (RigS
                 OutlinedTextField(fuseName, { fuseName = it }, label = { Text("Delay fuse name") }, singleLine = true,
                                   modifier = Modifier.fillMaxWidth())
                 NumberField("Burn rate", spi, { spi = it }, Modifier.fillMaxWidth(), suffix = "s / inch", isError = spiV == null)
-                spiV?.let { Text("= ${fmtNum(it * 12)} s per foot. Burn-test 12 in of YOUR roll — rates vary by batch, " +
-                                 "humidity and temperature.", color = Muted, fontSize = 12.sp) }
+                spiV?.let { Text("= ${fmtNum(it * 12)} s per foot", color = Muted, fontSize = 12.sp) }
                 NumberField("Splice allowance per chain", splice, { splice = it }, Modifier.fillMaxWidth(), suffix = "in", isError = spliceV == null)
                 NumberField("Spare fuse", spare, { spare = it }, Modifier.fillMaxWidth(), suffix = "%", isError = spareV == null)
                 NumberField("E-matches per cue (1–4)", mpc, { mpc = it }, Modifier.fillMaxWidth(), isError = mpcV == null)

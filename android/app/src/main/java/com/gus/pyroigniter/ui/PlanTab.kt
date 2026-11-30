@@ -97,8 +97,6 @@ fun PlanTab(ui: UiState, vm: IgniterViewModel) {
                 Button(onClick = { designing = true }) { Text(if (show.layout.effects.isEmpty()) "Design layout" else "Edit layout") }
             }
             if (show.layout.effects.isEmpty() && show.layout.boxes.isEmpty())
-                Text("Lay out where each box, each effect and you will be on a 2D map of the site — with your " +
-                     "keep-clear distance from the audience and lead-wire lengths.", color = Muted, fontSize = 13.sp)
             else LayoutPreview(show, Modifier.clickable { designing = true })
         }
 

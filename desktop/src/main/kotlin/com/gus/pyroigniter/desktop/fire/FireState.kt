@@ -734,7 +734,7 @@ class FireState(val voice: Announcer = Announcer()) {
             FireCheck.CLOSED -> if (strictFireCheck) {
                 say("✗ $tag FAILED the post-fire check: still shows continuity after firing")
                 if (inRun(no)) failBoxInRun(no)
-            } else log("⚠ $tag fired — still shows continuity (not confirmed; MJG matches often stay closed after firing)")
+            } else log("⚠ $tag fired, still shows continuity")
             FireCheck.UNKNOWN -> log("⚠ $tag fired — no post-fire check " + when (res) {
                 "timeout" -> if (b.release == null) "(box firmware older than 4.2)" else "(no report in time)"
                 else -> "(arm key out, no reading)"
@@ -748,7 +748,7 @@ class FireState(val voice: Announcer = Announcer()) {
         val r = run ?: return
         val nr = r.copy(failed = r.failed + no)
         run = nr
-        log("✋ Box $no aborted by the post-fire check — the other boxes carry on")
+        log("✋ Box $no aborted by the post-fire check")
         scope.launch { if (!send(no, "SHOW ABORT FIRECHK")) send(no, "SHOW ABORT") }
         if (nr.finished) finishRun(nr)
     }
@@ -945,7 +945,7 @@ class FireState(val voice: Announcer = Announcer()) {
         for (b in online) {
             if (!b.fresh()) return "${b.label} status is stale"
             if (b.board.live && b.board.phoneOwns) return "${b.label} is being used by the phone"
-            if (!b.board.keyIn) return "${b.label}: put the arm key in (the box can only prove nothing is connected with the key in)"
+            if (!b.board.keyIn) return "${b.label}: put the arm key in"
             if (b.board.checking) return "${b.label} is still running its key-on check"
             if (b.board.contMask != 0L) {
                 val chs = (1..16).filter { (b.board.contMask shr (it - 1)) and 1L == 1L }
@@ -998,7 +998,7 @@ class FireState(val voice: Announcer = Announcer()) {
         run = r
         runPlan = plan
         boxesOnLora.filter { it.no in r.boxes }.takeIf { it.isNotEmpty() }?.let { l ->
-            log("⚠ ${l.joinToString { it.label }} on LoRa backup: timing checks are slower but cues still fire on each box's own clock")
+            log("⚠ ${l.joinToString { it.label }} on LoRa backup")
         }
         cueHits = emptyList()
         lastResult = null

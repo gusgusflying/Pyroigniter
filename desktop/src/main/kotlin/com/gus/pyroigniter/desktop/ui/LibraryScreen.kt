@@ -67,15 +67,14 @@ fun LibraryScreen(state: AppState) {
             LibraryBanner(state)
             if (state.shows.isEmpty()) {
                 Panel {
-                    SectionTitle("Start your first show")
-                    Text("Make a new show, or import one exported from the phone app (Shows → ⋮ → Export).", color = Muted)
+                    SectionTitle("No shows yet")
+                    Text("Make a new show or import one.", color = Muted)
                 }
             }
             LazyVerticalGrid(GridCells.Adaptive(300.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
                              verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.weight(1f)) {
                 items(state.shows, key = { it.id }) { s -> ShowCard(state, s, onDelete = { deleting = s }) }
             }
-            Text("Shows are saved automatically in ${state.storage.showsDir.absolutePath}", color = Muted, fontSize = 11.sp)
         }
     }
     deleting?.let { s ->
@@ -83,7 +82,7 @@ fun LibraryScreen(state: AppState) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete “${s.name}”?") },
-            text = { Text("This removes the show file. Products stay in your Effects vault. This can't be undone.") },
+            text = { Text("This can't be undone.") },
             confirmButton = { Button(onClick = { state.deleteShow(s.id); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
             containerColor = CardBg,

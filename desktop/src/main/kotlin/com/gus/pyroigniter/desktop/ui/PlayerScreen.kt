@@ -116,7 +116,7 @@ fun PlayerScreen(state: AppState) {
                 CueList(state, plan, clockMs, running, Modifier.weight(1f).fillMaxHeight())
                 Column(Modifier.width(360.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TimingPanel(state, plan)
-                    LogPanel(f, Modifier.weight(1f).fillMaxWidth())
+                    RawLogPanel(state, Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
@@ -133,7 +133,7 @@ fun PlayerScreen(state: AppState) {
                     Text("${plan.cues.size} cues on ${plan.boxesUsed.size} box(es) · ${Planner_formatTime(plan.showLengthS)} · ${state.countdownS} s countdown")
                     Text(state.music?.let { "Music: ${it.file.name}, starts at show time ${fmtNum(state.openExtras.musicOffsetS)} s" }
                          ?: "No music: the boxes run on the PyroLink clock alone.")
-                    if (f.testMode) Text("🧪 NO-MATCH TEST RUN: the outputs will be energized with nothing connected.", color = TestPurple, fontWeight = FontWeight.Bold)
+                    if (f.testMode) Text("NO-MATCH TEST RUN: outputs energized, nothing connected.", color = TestPurple, fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { clear = !clear }) {
                         Checkbox(clear, onCheckedChange = { clear = it })
                         Text(if (f.testMode) "No e-matches are connected to any box, and no leads are touching anything."
@@ -173,7 +173,7 @@ private fun MusicPanel(state: AppState, plan: Plan) {
         SectionTitle("Music")
         Text(m?.let { "${it.file.name} · ${clock(it.durationS)}" } ?: "No music. Add a track from the music button on the Timeline tab.",
              color = if (m != null) Color.White else Amber, fontSize = 13.sp)
-        if (m != null) Text("Starts at show time ${fmtNum(state.openExtras.musicOffsetS)} s (set on the Timeline)." +
+        if (m != null) Text("Starts at ${fmtNum(state.openExtras.musicOffsetS)} s" +
                             if (plan.offsetS > 0) " Board T=0 is ${fmtNum(plan.offsetS)} s before show time 0." else "",
                             color = Muted, fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -312,7 +312,6 @@ private fun TimingPanel(state: AppState, plan: Plan) {
     val f = state.fire
     Panel {
         SectionTitle("Timing check")
-        Text("Each box reports how far its clock was from the PyroLink's music clock.", color = Muted, fontSize = 11.sp)
         plan.boxesUsed.forEach { no ->
             val b = f.box(no)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

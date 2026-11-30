@@ -91,7 +91,6 @@ fun TimelineScreen(state: AppState) {
                 TimelineToolbar(state)
                 if (state.showSky) SkyPreview(state.openShow!!, state.cursorS, Modifier.fillMaxWidth().height(170.dp))
                 TimelineCanvas(state, drag, Modifier.weight(1f).fillMaxWidth())
-                ShortcutHint()
             }
             Inspector(state, onEditItem = { editing = it }, modifier = Modifier.width(300.dp).fillMaxHeight())
         }
@@ -105,14 +104,6 @@ fun TimelineScreen(state: AppState) {
         }
     }
     editing?.let { item -> VaultItemDialog(state, item, isNew = state.vault.none { it.id == item.id }, onClose = { editing = null }) }
-}
-
-@Composable
-private fun ShortcutHint() {
-    Text("Space play/stop · P place picked product at cursor · Del delete · ←/→ nudge 0.1 s (Shift 1 s) · " +
-         "Ctrl+D duplicate · Ctrl+C/V copy/paste at cursor · Ctrl+Z/Y undo/redo · Ctrl+scroll zoom · right-click for more",
-         color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-         modifier = Modifier.fillMaxWidth().background(CardBg).padding(horizontal = 10.dp, vertical = 4.dp))
 }
 
 // ===================================================================== toolbar
@@ -158,7 +149,6 @@ private fun MusicControls(state: AppState) {
                 Text("Length ${clock(m?.durationS ?: 0.0)}", color = Muted, fontSize = 12.sp)
                 CommitField(state, fmtNum(state.openExtras.musicOffsetS), { parseTime(it)?.let(state::setMusicOffset) },
                             label = "Music starts at show time", suffix = "s", isValid = { parseTime(it) != null })
-                Text("Use a negative value if the show starts partway into the song.", color = Muted, fontSize = 11.sp)
             }
             DropdownMenuItem(text = { Text("Replace…") }, onClick = {
                 open = false
@@ -184,8 +174,6 @@ private fun VaultPanel(state: AppState, drag: VaultDrag, onEdit: (VaultItem) -> 
                 Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp)); Text("New", fontSize = 12.sp)
             }
         }
-        Text("Your products, shared by every show. Drag onto the timeline, double-click to add at the cursor, " +
-             "or pick one and press P while the music plays.", color = Muted, fontSize = 11.sp)
         CommitField(state, query, { query = it }, modifier = Modifier.fillMaxWidth(), placeholder = "Search products", commitOnType = true)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
             items(items, key = { it.id }) { item ->
@@ -228,7 +216,7 @@ private fun VaultPanel(state: AppState, drag: VaultDrag, onEdit: (VaultItem) -> 
                 }
             }
         }
-        if (state.vault.isEmpty()) Text("No products yet. Press New to set one up.", color = Muted, fontSize = 12.sp)
+        if (state.vault.isEmpty()) Text("No products yet.", color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -259,9 +247,7 @@ fun VaultItemDialog(state: AppState, item: VaultItem, isNew: Boolean, onClose: (
                     OutlinedTextField(dur, { dur = it }, label = { Text("Lasts") }, suffix = { Text("s") },
                                       isError = durV == null, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                Text("Time the fuse on a spare of the same product: consumer items vary a lot, and every cue time depends on it.",
-                     color = Muted, fontSize = 12.sp)
-                if (uses > 0) Text("Placed $uses× in $inShows show${if (inShows == 1) "" else "s"}. Saving updates every placement.",
+                if (uses > 0) Text("Used $uses× in $inShows show${if (inShows == 1) "" else "s"}; saving updates all.",
                                    color = Amber, fontSize = 12.sp)
             }
         },
@@ -351,7 +337,7 @@ private fun PlacementInspector(state: AppState, id: String, onEditItem: (VaultIt
             if (show.rig.boxes > 1) Stepper("Box", e.box, 1, show.rig.boxes) { state.setBoxChannel(id, it, e.channel) }
             Stepper("Channel", e.channel, 1, show.rig.boardChannels) { state.setBoxChannel(id, e.box, it) }
         }
-    } else Text("Channels are picked automatically. Show settings → Pick channels manually once you've rigged.", color = Muted, fontSize = 11.sp)
+    }
 
     HorizontalDivider(color = Line)
     SectionTitle("Product (every placement)")
@@ -418,14 +404,12 @@ private fun ShowSettings(state: AppState) {
         NumField(state, "Burn rate", rig.fuseSecondsPerInch, "s/in", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(fuseSecondsPerInch = v)) } }
         NumField(state, "Splice allowance", rig.spliceAllowanceIn, "in", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(spliceAllowanceIn = v)) } }
     }
-    Text("Set the burn rate from a test burn of your own roll. 2.5 s/in is only a typical visco figure.", color = Amber, fontSize = 11.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         NumField(state, "Fuse spare", rig.fuseSparePercent.toDouble(), "%", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(fuseSparePercent = v.roundToInt())) } }
         NumField(state, "Matches / cue", rig.matchesPerCue.toDouble(), "", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(matchesPerCue = v.roundToInt().coerceAtLeast(1))) } }
         NumField(state, "Spare", rig.spareMatches.toDouble(), "", Modifier.weight(1f)) { v -> state.edit { it.copy(rig = it.rig.copy(spareMatches = v.roundToInt())) } }
     }
     MatchTypePicker(state)
-    Text("Select an effect on the timeline to edit it.", color = Muted, fontSize = 11.sp)
 }
 
 /** Pick a fuse type: sets its name and typical burn rate (then time your own roll). */
@@ -473,7 +457,6 @@ private fun MatchTypePicker(state: AppState) {
     val c = com.gus.pyroigniter.desktop.catalog.Matches.check(m, rig.firingVolts, rig.boxOhms, rig.leadOhms, rig.matchesPerCue)
     Text((if (rig.matchesPerCue > 1) "${rig.matchesPerCue} in series: " else "") + c.text, fontSize = 11.sp,
          color = when (c.verdict) { com.gus.pyroigniter.desktop.catalog.Matches.Verdict.OK -> Green; com.gus.pyroigniter.desktop.catalog.Matches.Verdict.MARGINAL -> Amber; else -> Red })
-    Text("Worst case: highest match resistance from the maker's specs. Meter a loop of your firing wire for Leads.", color = Muted, fontSize = 11.sp)
 }
 
 @Composable

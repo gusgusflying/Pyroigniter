@@ -27,7 +27,7 @@ fun StashPrompt(ui: UiState, vm: IgniterViewModel) {
         AlertDialog(
             onDismissRequest = { vm.stashResolve(null) },
             title = { Text("You already have “${c.show.name}”") },
-            text = { Text("Replace the show on this phone with the one from the desktop, or keep both (the new one gets a number added)?") },
+            text = { Text("Replace the show on this phone, or keep both?") },
             confirmButton = { TextButton(onClick = { vm.stashResolve(true) }) { Text("Replace") } },
             dismissButton = {
                 Row {
@@ -49,7 +49,7 @@ fun StashPrompt(ui: UiState, vm: IgniterViewModel) {
                 if (p != null) {
                     LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                     Text("Copying from ${o.boxLabel}… %.0f %%".format(p * 100), color = Muted, fontSize = 12.sp)
-                } else Text("%.1f KB · stays in the box until you import or discard it.".format(o.len / 1024.0), color = Muted, fontSize = 12.sp)
+                } else Text("%.1f KB".format(o.len / 1024.0), color = Muted, fontSize = 12.sp)
             }
         },
         confirmButton = { TextButton(onClick = { vm.stashImport() }, enabled = p == null) { Text("Import") } },
