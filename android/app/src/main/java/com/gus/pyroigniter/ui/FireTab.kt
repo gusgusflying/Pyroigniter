@@ -61,9 +61,8 @@ private const val CHANNEL_HOLD_MS = 1500
 private const val COUNTDOWN_HOLD_MS = 2000
 
 @Composable
-fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) {
+fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit, openOverlay: (String) -> Unit) {
     var countdown by rememberSaveable { mutableStateOf(false) }
-    var overlayFor by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -89,14 +88,9 @@ fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) {
             }
             if (countdown) CountdownFirePanel(ui, vm)
 
-            ui.boxes.forEach { b -> BoxCard(ui, b, vm, countdown, onFire = { overlayFor = b.address }) }
+            ui.boxes.forEach { b -> BoxCard(ui, b, vm, countdown, onFire = { openOverlay(b.address) }) }
         }
         EventLog(ui.log)
-    }
-    overlayFor?.let { a ->
-        val b = ui.boxes.firstOrNull { it.address == a }
-        if (b == null || countdown || ui.anyShowActive) LaunchedEffect(a) { overlayFor = null }
-        else FireOverlay(ui, b, vm, onClose = { overlayFor = null })
     }
 }
 
@@ -358,7 +352,7 @@ fun EventLog(lines: List<String>) {
  * back) disarms the box. It closes by itself if arming fails or the box disarms.
  */
 @Composable
-private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose: () -> Unit) {
+internal fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose: () -> Unit) {
     val n = b.board.channels.coerceAtLeast(1)
     val ch = (ui.singleChannel[b.address] ?: ((1..n).firstOrNull { b.board.cont(it) && it !in b.fired } ?: 1)).coerceIn(1, n)
     LaunchedEffect(b.address) { if (ui.singleChannel[b.address] == null) vm.selectSingleChannel(b.address, ch) }
@@ -371,11 +365,11 @@ private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose:
     }
     fun closeAndDisarm() { if (b.board.live) vm.disarm(b.address); onClose() }
     val ready = b.canFire(ch, ui.safetyOn) && !ui.anyShowActive
-    androidx.compose.ui.window.Dialog(onDismissRequest = ::closeAndDisarm,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false,
-                                                                 decorFitsSystemWindows = false)) {
-        // Solid, edge to edge, kept inside the status and navigation bars.
-        Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+    androidx.activity.compose.BackHandler(onBack = ::closeAndDisarm)
+    // Drawn over the whole app (not a dialog window), kept inside the status and navigation bars.
+    Box(Modifier.fillMaxSize().background(Bg)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Text(b.label, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             when {

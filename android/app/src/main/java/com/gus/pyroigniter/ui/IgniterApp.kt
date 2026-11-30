@@ -1,5 +1,7 @@
 package com.gus.pyroigniter.ui
 
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.ui.text.withStyle
 
 import androidx.compose.foundation.layout.size
@@ -61,8 +63,10 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onScan: () -> Unit, onShare: (String, String) -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(Tab.FIRE.ordinal) }
+    var fireOverlayFor by rememberSaveable { mutableStateOf<String?>(null) }
 
     PyroTheme {
+      Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(Bg)) {
             Header(ui, vm, store, Modifier
                 .background(androidx.compose.ui.graphics.Brush.horizontalGradient(when {
@@ -79,7 +83,7 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
                       modifier = Modifier.weight(1f).fillMaxWidth()) { t ->
                 Column(Modifier.fillMaxSize()) {
                     when (t) {
-                        Tab.FIRE -> FireTab(ui, vm, onScan)
+                        Tab.FIRE -> FireTab(ui, vm, onScan, openOverlay = { fireOverlayFor = it })
                         Tab.SHOWS -> ShowsTab(ui, vm, onShare)
                         Tab.PLAN -> PlanTab(ui, vm)
                         Tab.PLAY -> PlayTab(ui, vm)
@@ -106,6 +110,13 @@ fun IgniterApp(vm: IgniterViewModel, store: com.gus.pyroigniter.StoreHooks, onSc
                 }
             }
         }
+        // Fire overlay: over everything, including the header and the tabs.
+        fireOverlayFor?.let { a ->
+            val b = ui.boxes.firstOrNull { it.address == a }
+            if (b == null || ui.anyShowActive) LaunchedEffect(a) { fireOverlayFor = null }
+            else FireOverlay(ui, b, vm, onClose = { fireOverlayFor = null })
+        }
+      }
     }
 }
 
