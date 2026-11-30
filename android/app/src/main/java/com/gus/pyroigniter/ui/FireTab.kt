@@ -1,5 +1,9 @@
 package com.gus.pyroigniter.ui
 
+import androidx.compose.foundation.layout.width
+
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,13 +56,12 @@ import com.gus.pyroigniter.UiState
 
 private const val CHANNEL_HOLD_MS = 1500
 
-private enum class FireMode(val label: String) { SINGLE("Single channel"), GRID("All channels"), COUNTDOWN("Countdown fire") }
 private const val COUNTDOWN_HOLD_MS = 2000
 
 @Composable
 fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) {
-    var modeName by rememberSaveable { mutableStateOf(FireMode.SINGLE.name) }
-    val mode = FireMode.valueOf(modeName)
+    var countdown by rememberSaveable { mutableStateOf(false) }
+    var overlayFor by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -78,19 +81,20 @@ fun FireTab(ui: UiState, vm: IgniterViewModel, onScan: () -> Unit) {
                 }
             }
 
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FireMode.entries.forEach { m ->
-                    Chip(m.label, mode == m, enabled = !ui.anyShowActive) {
-                        if (m != FireMode.COUNTDOWN) vm.clearCountdownSelection()
-                        modeName = m.name
-                    }
-                }
+            Chip("Countdown fire", countdown, enabled = !ui.anyShowActive) {
+                if (countdown) vm.clearCountdownSelection()
+                countdown = !countdown
             }
-            if (mode == FireMode.COUNTDOWN) CountdownFirePanel(ui, vm)
+            if (countdown) CountdownFirePanel(ui, vm)
 
-            ui.boxes.forEach { b -> BoxCard(ui, b, vm, mode) }
+            ui.boxes.forEach { b -> BoxCard(ui, b, vm, countdown, onFire = { overlayFor = b.address }) }
         }
         EventLog(ui.log)
+    }
+    overlayFor?.let { a ->
+        val b = ui.boxes.firstOrNull { it.address == a }
+        if (b == null || countdown || ui.anyShowActive) LaunchedEffect(a) { overlayFor = null }
+        else FireOverlay(ui, b, vm, onClose = { overlayFor = null })
     }
 }
 
@@ -158,7 +162,7 @@ private fun SafetySwitch(safetyOn: Boolean, enabled: Boolean, onChange: (Boolean
 
 // ------------------------------------------------------------ box card
 @Composable
-private fun BoxCard(ui: UiState, b: BoxState, vm: IgniterViewModel, mode: FireMode) {
+private fun BoxCard(ui: UiState, b: BoxState, vm: IgniterViewModel, countdown: Boolean, onFire: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var renumber by remember { mutableStateOf(false) }
     Panel {
@@ -201,76 +205,23 @@ private fun BoxCard(ui: UiState, b: BoxState, vm: IgniterViewModel, mode: FireMo
             if (failing.isNotEmpty()) failing.forEach { (l, _) -> CheckRow(l, false) }
         }
         if (b.board.live) {
+            if (!countdown && b.armed && b.token != null) Button(onClick = onFire, modifier = Modifier.fillMaxWidth().height(52.dp),
+                   colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Text("FIRE CONTROLS", fontSize = 18.sp, fontWeight = FontWeight.Black)
+            }
             Button(onClick = { vm.disarm(b.address) }, modifier = Modifier.fillMaxWidth().height(52.dp),
                    colors = ButtonDefaults.buttonColors(containerColor = Green)) {
                 Text("DISARM ${b.label.uppercase()}", fontSize = 18.sp, fontWeight = FontWeight.Black)
             }
         } else {
-            Button(onClick = { vm.arm(b.address) }, enabled = b.canArm(ui.safetyOn, ui.uploading),
+            Button(onClick = { vm.arm(b.address); if (!countdown) onFire() }, enabled = b.canArm(ui.safetyOn, ui.uploading),
                    modifier = Modifier.fillMaxWidth().height(52.dp),
                    colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color.Black)) {
                 Text("ARM ${b.label.uppercase()}", fontSize = 18.sp, fontWeight = FontWeight.Black)
             }
         }
-        if (mode == FireMode.SINGLE) SingleChannel(ui, b, vm)
-        else ChannelGrid(ui, b, vm, mode == FireMode.COUNTDOWN)
+        if (countdown) ChannelGrid(ui, b, vm, true)
     }
-}
-
-/** Pick one channel, then a big red hold-to-fire button. */
-@Composable
-private fun SingleChannel(ui: UiState, b: BoxState, vm: IgniterViewModel) {
-    val sel = ui.singleChannel[b.address]
-    val n = b.board.channels.coerceAtLeast(1)
-    Text("Pick a channel, then hold FIRE for ${CHANNEL_HOLD_MS / 1000.0} s.", color = Muted, fontSize = 12.sp)
-    (1..n).chunked(8).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            row.forEach { ch ->
-                val picked = ch == sel
-                val cont = b.board.cont(ch)
-                Box(
-                    Modifier.weight(1f).aspectRatio(0.85f).clip(RoundedCornerShape(10.dp))
-                        .background(if (picked) Red else Color(0xFF2A2E33))
-                        .border(2.dp, if (picked) Color.White else Color(0xFF3A3F45), RoundedCornerShape(10.dp))
-                        .clickable(enabled = !ui.anyShowActive) { vm.selectSingleChannel(b.address, ch) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$ch", color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp)
-                        Dot(cont)
-                    }
-                }
-            }
-            repeat(8 - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-    val ready = sel != null && b.canFire(sel, ui.safetyOn) && !ui.anyShowActive
-    val hint = when {
-        sel == null -> "Pick a channel"
-        ui.safetyOn -> "Safety is on"
-        !b.armed -> "Arm ${b.label} first"
-        !b.board.cont(sel) -> "No continuity on channel $sel"
-        sel in b.fired -> "Channel $sel already fired"
-        else -> "Hold to fire channel $sel"
-    }
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        HoldButton(
-            enabled = ready, holdMs = CHANNEL_HOLD_MS,
-            modifier = Modifier.size(210.dp), shape = CircleShape,
-            activeColor = Color(0xFFD50000),
-            onComplete = { sel?.let { vm.fireChannel(b.address, it) } },
-            onPressedChange = vm::fireButtonHeld,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("FIRE", fontSize = 48.sp, fontWeight = FontWeight.Black,
-                     color = if (ready) Color.White else Color(0xFF6A7178))
-                Text(sel?.let { "CH $it" } ?: "—", fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                     color = if (ready) Color.White else Color(0xFF6A7178))
-            }
-        }
-    }
-    Text(hint, color = if (ready) Amber else Muted, fontSize = 13.sp,
-         modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
 }
 
 @Composable
@@ -395,5 +346,84 @@ fun EventLog(lines: List<String>) {
             else -> Color(0xFFC9D1D9)
         })
         if (!open) line(lines.first(), 1) else lines.take(80).forEach { line(it) }
+    }
+}
+
+
+// ------------------------------------------------------------ fire overlay
+/**
+ * Opens when a box is armed from its card: ◀ channel ▶, then hold FIRE. Closing it (button or
+ * back) disarms the box. It closes by itself if arming fails or the box disarms.
+ */
+@Composable
+private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose: () -> Unit) {
+    val n = b.board.channels.coerceAtLeast(1)
+    val ch = (ui.singleChannel[b.address] ?: ((1..n).firstOrNull { b.board.cont(it) && it !in b.fired } ?: 1)).coerceIn(1, n)
+    LaunchedEffect(b.address) { if (ui.singleChannel[b.address] == null) vm.selectSingleChannel(b.address, ch) }
+    val close = androidx.compose.runtime.rememberUpdatedState(onClose)
+    var wasArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(b.armed, b.busy) {
+        if (b.armed) { wasArmed = true; return@LaunchedEffect }
+        if (wasArmed) { close.value(); return@LaunchedEffect }          // timed out, key out, link lost …
+        if (!b.busy) { kotlinx.coroutines.delay(2500); close.value() }   // arming refused or never answered
+    }
+    fun closeAndDisarm() { if (b.board.live) vm.disarm(b.address); onClose() }
+    val ready = b.canFire(ch, ui.safetyOn) && !ui.anyShowActive
+    androidx.compose.ui.window.Dialog(onDismissRequest = ::closeAndDisarm,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        Column(Modifier.fillMaxSize().background(Color(0xF00B0D0F)).padding(20.dp),
+               horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Spacer(Modifier.height(24.dp))
+            Text(b.label, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            when {
+                b.armed -> Badge("ARMED · ${(b.board.armLeftMs + 999) / 1000} s", Red)
+                b.busy -> Badge("ARMING…", Amber)
+                else -> Badge(b.board.state, Muted)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                ArrowButton("◀") { vm.selectSingleChannel(b.address, if (ch <= 1) n else ch - 1) }
+                Column(Modifier.width(130.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$ch", color = Color.White, fontSize = 84.sp, fontWeight = FontWeight.Black)
+                    Text("Channel $ch of $n", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    when {
+                        ch in b.fired -> Badge("FIRED", Amber)
+                        b.board.cont(ch) -> Badge("CONTINUITY", Green)
+                        else -> Badge("OPEN", Muted)
+                    }
+                }
+                ArrowButton("▶") { vm.selectSingleChannel(b.address, if (ch >= n) 1 else ch + 1) }
+            }
+            Spacer(Modifier.weight(1f))
+            HoldButton(
+                enabled = ready, holdMs = CHANNEL_HOLD_MS,
+                modifier = Modifier.size(220.dp), shape = CircleShape,
+                activeColor = Color(0xFFD50000),
+                onComplete = { vm.fireChannel(b.address, ch) },
+                onPressedChange = vm::fireButtonHeld,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("FIRE", fontSize = 50.sp, fontWeight = FontWeight.Black, color = if (ready) Color.White else Color(0xFF6A7178))
+                    Text("CH $ch", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (ready) Color.White else Color(0xFF6A7178))
+                }
+            }
+            if (b.fired.isNotEmpty()) Text("Fired: " + b.fired.sorted().joinToString(" · "), color = Amber, fontSize = 14.sp)
+            Spacer(Modifier.weight(1f))
+            Button(onClick = ::closeAndDisarm, modifier = Modifier.fillMaxWidth().height(56.dp),
+                   colors = ButtonDefaults.buttonColors(containerColor = Green)) {
+                Text("DISARM AND CLOSE", fontSize = 18.sp, fontWeight = FontWeight.Black)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ArrowButton(label: String, onClick: () -> Unit) {
+    Box(Modifier.size(width = 72.dp, height = 110.dp).clip(RoundedCornerShape(16.dp)).background(CardBg2)
+            .border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
     }
 }

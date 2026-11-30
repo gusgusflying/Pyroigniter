@@ -1,7 +1,7 @@
 {
-  "version": "3.18",
-  "versionCode": 23,
-  "apk": "apk/PyroIgniter-v3.18.apk",
-  "size": 7090216,
-  "notes": "PyroIgniter phone app 3.18\n\n- Cleaner screens: explanations removed.\n- Help page in the \u22ee menu with how every feature works.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.19",
+  "versionCode": 24,
+  "apk": "apk/PyroIgniter-v3.19.apk",
+  "size": 7090220,
+  "notes": "PyroIgniter phone app 3.19\n\n- Fire overlay: ARM on a box opens it. \u25c0 \u25b6 pick the channel, hold FIRE. DISARM AND CLOSE (or back) disarms the box.\n- Countdown fire is now a switch above the boxes; the single-channel and all-channels modes are replaced by the overlay.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }

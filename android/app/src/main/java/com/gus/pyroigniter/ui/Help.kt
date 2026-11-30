@@ -43,9 +43,10 @@ private val HELP: List<Pair<String, List<String>>> = listOf(
         "Boxes disarm after 60 s armed with no activity, 3 s without a heartbeat, on link loss, key out, or DISARM.",
     ),
     "Firing" to listOf(
-        "Single channel: pick a channel, hold FIRE for 1.5 s.",
-        "All channels: hold a channel tile 1.5 s to fire it.",
-        "Countdown fire: pick channels on any boxes, set the countdown, hold start for 2 s.",
+        "ARM on a box opens the fire overlay: ◀ ▶ pick the channel, hold FIRE for 1.5 s.",
+        "Closing the overlay (DISARM AND CLOSE or back) disarms the box. It also closes when the box disarms on its own.",
+        "FIRE CONTROLS on an armed box reopens the overlay.",
+        "Countdown fire: turn it on above the boxes, pick channels on any boxes, set the countdown, hold start for 2 s.",
         "Green dot = continuity. A box pulses at most 4 channels at once; extras fire 0.5 s later (fuse guard).",
     ),
     "Box card" to listOf(
