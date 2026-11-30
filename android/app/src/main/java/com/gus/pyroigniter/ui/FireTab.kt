@@ -1,5 +1,7 @@
 package com.gus.pyroigniter.ui
 
+import androidx.compose.foundation.layout.systemBarsPadding
+
 import androidx.compose.foundation.layout.width
 
 import androidx.compose.runtime.LaunchedEffect
@@ -370,10 +372,11 @@ private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose:
     fun closeAndDisarm() { if (b.board.live) vm.disarm(b.address); onClose() }
     val ready = b.canFire(ch, ui.safetyOn) && !ui.anyShowActive
     androidx.compose.ui.window.Dialog(onDismissRequest = ::closeAndDisarm,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xF00B0D0F)).padding(20.dp),
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false,
+                                                                 decorFitsSystemWindows = false)) {
+        // Solid, edge to edge, kept inside the status and navigation bars.
+        Column(Modifier.fillMaxSize().background(Bg).systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Spacer(Modifier.height(24.dp))
             Text(b.label, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             when {
                 b.armed -> Badge("ARMED · ${(b.board.armLeftMs + 999) / 1000} s", Red)
@@ -398,7 +401,7 @@ private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose:
             Spacer(Modifier.weight(1f))
             HoldButton(
                 enabled = ready, holdMs = CHANNEL_HOLD_MS,
-                modifier = Modifier.size(220.dp), shape = CircleShape,
+                modifier = Modifier.size(200.dp), shape = CircleShape,
                 activeColor = Color(0xFFD50000),
                 onComplete = { vm.fireChannel(b.address, ch) },
                 onPressedChange = vm::fireButtonHeld,
@@ -414,7 +417,6 @@ private fun FireOverlay(ui: UiState, b: BoxState, vm: IgniterViewModel, onClose:
                    colors = ButtonDefaults.buttonColors(containerColor = Green)) {
                 Text("DISARM AND CLOSE", fontSize = 18.sp, fontWeight = FontWeight.Black)
             }
-            Spacer(Modifier.height(12.dp))
         }
     }
 }
