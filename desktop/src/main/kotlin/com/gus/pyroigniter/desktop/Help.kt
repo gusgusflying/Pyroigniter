@@ -98,5 +98,5 @@ table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:3px 8px;text-
 
 <h2>Other settings</h2>
 <ul><li>App updates: checked at start and every 6 hours from GitHub; install keeps your shows and settings; you can go back to the installed version.</li>
-<li>Sounds &amp; voice: spoken arm/disarm/safety/channel announcements, siren while armed, fire buzzer.</li></ul>
+<li>Sounds &amp; voice: "Box N armed" when a box arms, siren every few seconds while armed, buzzer when fire is confirmed.</li></ul>
 </body></html>"""

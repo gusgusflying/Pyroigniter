@@ -228,7 +228,7 @@ class FireState(val voice: Announcer = Announcer()) {
     private var fireJob: Job? = null
     /** Voice + warning sounds on (saved in settings). */
     var soundsOn by mutableStateOf(true); private set
-    fun setSounds(on: Boolean, announce: Boolean = true) { soundsOn = on; voice.enabled = on; if (on && announce) voice.say("Voice on.") }
+    fun setSounds(on: Boolean, announce: Boolean = true) { soundsOn = on; voice.enabled = on; }
     var panelOpen by mutableStateOf(false)
     var panelTab by mutableStateOf(PanelTab.CONNECT)
     fun openPanel(tab: PanelTab) { panelTab = if (tab == PanelTab.CONNECT) PanelTab.FIRE else tab; panelOpen = true }
@@ -289,15 +289,11 @@ class FireState(val voice: Announcer = Announcer()) {
                 syncSelection()
             }
         }
-        // Like the phone: while any box sits ARMED (not in a countdown/show), siren + "Channels armed" every ~4.5 s.
+        // While any box sits ARMED (not in a countdown/show): the siren every ~4.5 s.
         scope.launch {
             while (isActive) {
                 delay(4500)
-                if (stillArmedIdle()) {
-                    voice.siren()
-                    delay(1000)
-                    if (stillArmedIdle()) voice.say("Channels armed", interrupt = false)
-                }
+                if (stillArmedIdle()) voice.siren()
             }
         }
     }
@@ -318,6 +314,7 @@ class FireState(val voice: Announcer = Announcer()) {
             scope.launch { send(b.no, "SEL $mask") }
         }
     }
+
 
     private fun stillArmedIdle() = run == null && !firing && boxes.any { it.online && it.token != null }
 
@@ -639,7 +636,7 @@ class FireState(val voice: Announcer = Announcer()) {
                 "disarmed" -> {
                     val reason = j.optString("reason")
                     updateBox(no) { it.copy(token = null, board = it.board.copy(state = "SAFE", owner = 0)) }
-                    if (reason != "show_complete") { log("$tag disarmed: $reason"); voice.say("$tag disarmed.", interrupt = false) }
+                    if (reason != "show_complete") { log("$tag disarmed: $reason") }
                     dropTargets(no)
                     if (reason != "show_complete" && inRun(no)) abortAll("$tag disarmed ($reason)")
                 }
@@ -756,10 +753,8 @@ class FireState(val voice: Announcer = Announcer()) {
     // ---------------------------------------------------------------- safety + manual
     fun setSafety(on: Boolean) {
         if (!on && !connected) { say("Connect the PyroLink first"); return }
-        val was = safetyOn
         safetyOn = on
         log(if (on) "Safety ON" else "Safety OFF")
-        if (on != was) voice.say(if (on) "Safety on." else "Safety off.")
         if (on) { cancelFire(); disarmAll() }
     }
 
@@ -793,7 +788,6 @@ class FireState(val voice: Announcer = Announcer()) {
         if (!b.canFire(ch, safetyOn, testMode)) { say(if (b.token == null) "Arm ${b.label} first" else "${b.label} ch $ch not ready"); return }
         if (no to ch in fireTargets) return
         fireTargets = (fireTargets + (no to ch)).sortedWith(compareBy({ it.first }, { it.second }))
-        voice.say("${b.label}, channel $ch armed.")
     }
 
     /** Overlay chip: add or remove one more channel. */

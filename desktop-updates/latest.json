@@ -1,8 +1,8 @@
 {
-  "version": "2.6.1",
-  "file": "desktop-updates/PyroIgniter-update-2.6.1.pyroupdate",
-  "size": 1442312,
-  "sha256": "fa007f95b6be3bb612fa3aa320ce65159e219886a56702a44156905fcea6386d",
+  "version": "2.6.2",
+  "file": "desktop-updates/PyroIgniter-update-2.6.2.pyroupdate",
+  "size": 1442449,
+  "sha256": "0252c23b6f01b7c595aeceb43166a9d03b75e4b37681aa7a06babff01b97bb3c",
   "deps": "3232b08b98999a28",
-  "notes": "Cleaner screens: explanations removed from the app. New help page (? in the header, or Help menu) with how every feature works."
+  "notes": "Sounds: the voice only says when a box is armed. The siren still repeats while armed and the buzzer plays on fire; the other spoken announcements are gone."
 }

@@ -129,10 +129,15 @@ class Announcer {
      * Sounds the fire buzzer and returns after exactly [ms] of wall-clock time, whether or not
      * any sound could be played. Callers send the fire command after it returns.
      */
-    suspend fun buzz(ms: Long) {
+    suspend fun buzz(ms: Long, siren: Boolean = false) {
         stopSpeech()
-        play(buzzerPcm(ms))
+        play(if (siren) mix(buzzerPcm(ms), sirenPcm) else buzzerPcm(ms))
         delay(ms)
+    }
+
+    /** Both sounds at once (the line plays one sound at a time), each at 60 %. */
+    private fun mix(a: ShortArray, b: ShortArray) = ShortArray(maxOf(a.size, b.size)) { i ->
+        ((a.getOrElse(i) { 0 } * 0.6) + (b.getOrElse(i) { 0 } * 0.6)).toInt().coerceIn(-32767, 32767).toShort()
     }
 
     fun release() {

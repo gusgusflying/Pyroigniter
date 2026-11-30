@@ -222,17 +222,12 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         voice.enabled = _ui.value.sounds
-        // While any box sits ARMED (not during a countdown/show): siren + "Channels armed" every ~4.5 s.
+        // While any box sits ARMED (not during a countdown/show): the siren every ~4.5 s.
         viewModelScope.launch {
             while (true) {
                 delay(4500)
                 val s = _ui.value
-                if (s.run == null && s.boxes.any { it.connected && it.armed }) {
-                    voice.siren()
-                    delay(1000)
-                    if (_ui.value.run == null && _ui.value.boxes.any { it.connected && it.armed })
-                        voice.say("Channels armed", interrupt = false)
-                }
+                if (s.run == null && s.boxes.any { it.connected && it.armed }) voice.siren()
             }
         }
         viewModelScope.launch {
@@ -346,8 +341,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                                                  board = it.board.copy(state = "ARMED"), fired = emptySet()) }
                     _armedEvents.tryEmit(Unit)
                     log("$tag ARMED")
-                    val ch = _ui.value.singleChannel[address]
-                    voice.say(if (ch != null) "$tag armed. Channel $ch armed." else "$tag armed.", interrupt = false)
+                    voice.say("$tag armed.", interrupt = false)
                     voice.siren()
                 }
                 "fired" -> {
@@ -385,7 +379,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
                 "disarmed" -> {
                     val reason = j.optString("reason")
                     updateBox(address) { it.copy(token = null) }
-                    if (reason != "show_complete") { log("$tag disarmed: $reason"); voice.say("$tag disarmed.", interrupt = false) }
+                    if (reason != "show_complete") { log("$tag disarmed: $reason") }
                     if (reason != "show_complete" && inRun(address)) abortRun("$tag disarmed ($reason)")
                 }
                 "rejected" -> {
@@ -476,9 +470,7 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSafety(on: Boolean) {
-        val was = _ui.value.safetyOn
         _ui.update { it.copy(safetyOn = on) }
-        if (on != was) voice.say(if (on) "Safety on." else "Safety off.")
         if (on) disarmAll()
     }
 
@@ -487,7 +479,6 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("sounds", on).apply()
         voice.enabled = on
         _ui.update { it.copy(sounds = on) }
-        if (on) voice.say("Voice on.")
     }
 
     fun setSnap(on: Boolean) {
@@ -502,7 +493,6 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         val b = boxOf(address) ?: return
         if (_ui.value.singleChannel[address] == ch) return
         _ui.update { it.copy(singleChannel = it.singleChannel + (address to ch)) }
-        voice.say(if (b.armed) "${b.label}, channel $ch armed." else "Channel $ch selected.")
     }
 
     fun arm(address: String) {
@@ -678,7 +668,6 @@ class IgniterViewModel(app: Application) : AndroidViewModel(app) {
         val o = StashOffer(address, tag, j.optString("name", "Show"), j.optInt("len"), j.optLong("crc"))
         if ((address to o.crc) in stashLater || _ui.value.stashProgress != null) return
         log("$tag is holding a show from the desktop: “${o.name}”")
-        voice.say("$tag has a show from the desktop.", interrupt = false)
         _ui.update { it.copy(stashOffer = o) }
     }
 

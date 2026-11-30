@@ -1,7 +1,7 @@
 {
-  "version": "3.21",
-  "versionCode": 26,
-  "apk": "apk/PyroIgniter-v3.21.apk",
-  "size": 7090216,
-  "notes": "PyroIgniter phone app 3.21\n\n- Fire overlay fits every screen: DISARM AND CLOSE is always visible.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
+  "version": "3.22",
+  "versionCode": 27,
+  "apk": "apk/PyroIgniter-v3.22.apk",
+  "size": 7090220,
+  "notes": "PyroIgniter phone app 3.22\n\n- Sounds: the voice only says when a box is armed. The siren still repeats while armed and the buzzer plays while FIRE is held; the other spoken announcements are gone.\n\nComing from 3.7 or older: export your shows, uninstall the old app, install this APK, import your shows (one time only)."
 }
