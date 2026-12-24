@@ -79,3 +79,7 @@ python3 build_board.py          # placement, nets, hand-routed power paths → p
 
 Needs KiCad 7+ (its `pcbnew` Python module). The `_parts.json` it writes is also read by
 `../enclosure/pyro_enclosure.py`.
+
+## FB-16 (custom 16-channel board, rev A)
+
+See [fb16/README.md](fb16/README.md): JLCPCB order files, KiCad project and how to order.
