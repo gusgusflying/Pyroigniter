@@ -1,8 +1,8 @@
 {
-  "version": "2.6.2",
-  "file": "desktop-updates/PyroIgniter-update-2.6.2.pyroupdate",
-  "size": 1442449,
-  "sha256": "0252c23b6f01b7c595aeceb43166a9d03b75e4b37681aa7a06babff01b97bb3c",
+  "version": "2.6.3",
+  "file": "desktop-updates/PyroIgniter-update-2.6.3.pyroupdate",
+  "size": 1446105,
+  "sha256": "a343d00be22a743df81f2c31134f502d38ea4e59ee049751eb40beeeab8a7af5",
   "deps": "3232b08b98999a28",
-  "notes": "Sounds: the voice only says when a box is armed. The siren still repeats while armed and the buzzer plays on fire; the other spoken announcements are gone."
+  "notes": "Box firmware 4.8.0 with a new build for the FB-16 PCB. In Settings \u2192 Firmware updates, the update dialog now asks which board to build for: Heltec V3 perfboard, ESP32 DevKit, or FB-16 PCB (Heltec V3, 16 channels). Perfboard and DevKit boxes keep their own build. Radio updates always use the build for the board the box reports. The FB-16 build won't arm on any other board."
 }

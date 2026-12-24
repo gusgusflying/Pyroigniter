@@ -69,12 +69,32 @@
 #include <mbedtls/sha256.h>
 #include <mbedtls/base64.h>
 #include "PyroNet.h"
+extern "C" bool verifyRollbackLater();   // declared here so the Arduino prototype pass leaves it alone
+static void otaAck(uint8_t op, uint8_t st);
 
 // Show-mailbox header (defined up here so the Arduino-generated prototypes can see it)
 struct StashHdr { uint32_t magic, len, crc; char name[52]; };
 
 // ============================== HARDWARE ====================================
-#ifdef PYRO_NUM_CHANNELS
+// FB-16 PCB build (desktop updater: board "FB-16 PCB"). Only for the custom 16-channel board: it adds
+// the panel bus (LED drivers, cell-voltage ADC, LCD, charger status) and refuses to arm without it.
+#ifdef PYRO_HW_FB16
+#define FB16 1
+#else
+#define FB16 0
+#endif
+#if FB16 && !defined(ARDUINO_HELTEC_WIFI_LORA_32_V3)
+#error "The FB-16 build is for the Heltec WiFi LoRa 32 V3 only"
+#endif
+#if FB16
+#define BOX_HW_NAME "fb16"
+#else
+#define BOX_HW_NAME PN_HW_NAME
+#endif
+
+#if FB16
+constexpr int NUM_CHANNELS = 16;
+#elif defined(PYRO_NUM_CHANNELS)
 constexpr int NUM_CHANNELS = PYRO_NUM_CHANNELS;
 #else
 constexpr int NUM_CHANNELS = 8;    // 8 (one 74HC595) or 16 (two, daisy-chained)
@@ -90,7 +110,13 @@ constexpr int PIN_SR_OE    = 41;   // /OE: 10k pull-UP to 3.3 V on the board
 constexpr int PIN_MUX_S0   = 42;
 constexpr int PIN_MUX_S1   = 47;
 constexpr int PIN_MUX_S2   = 48;
+#if FB16
+constexpr int PIN_MUX_S3   = 33;   // FB-16: fourth mux line (channels 9-16)
+constexpr int PIN_I2C_SDA  = 2;    // FB-16 panel bus
+constexpr int PIN_I2C_SCL  = 3;
+#else
 constexpr int PIN_MUX_S3   = -1;
+#endif
 constexpr int PIN_MUX_SIG  = 4;
 constexpr int PIN_KEY      = 5;
 constexpr int PIN_BAT      = 7;    // battery sense: 100k from BAT+ (before the arm key) / 20k to GND (optional)
@@ -98,7 +124,7 @@ constexpr int PIN_BUZZER   = 6;
 constexpr int PIN_LED      = 35;
 constexpr int PIN_BUTTON   = 0;    // PRG button: screen pages; hold 5 s (SAFE) = forget paired phones
 constexpr int PIN_LORA_NSS = 8;
-static_assert(NUM_CHANNELS == 8, "Heltec V3 pin map supports 8 channels");
+static_assert(FB16 || NUM_CHANNELS == 8, "Heltec V3 perfboard pin map supports 8 channels (use the FB-16 build for 16)");
 #else
 #define HAS_OLED 0
 constexpr int PIN_BUTTON   = 0;    // BOOT button (after start-up): hold 5 s while SAFE = forget paired phones
@@ -134,10 +160,10 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 #else
 #define PYRO_ID_BOX "1"
 #endif
-static const char PYRO_ID[] = "\x02PYRO-ID;box=" PYRO_ID_BOX ";hw=" PN_HW_NAME ";\x03";
+static const char PYRO_ID[] = "\x02PYRO-ID;box=" PYRO_ID_BOX ";hw=" BOX_HW_NAME ";\x03";
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.7.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.8.0"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -196,9 +222,21 @@ constexpr uint32_t POSTFIRE_WINDOW_MS = 1500; // how long to wait for it to open
 // Battery readout. With the sense divider on PIN_BAT the battery is measured all the time;
 // without it, only while the arm key is in (from the key-sense divider).
 enum class BatteryType : uint8_t { SLA_12V, LIFEPO4_4S, LIPO_3S };
+#if FB16
+constexpr BatteryType BATTERY_TYPE = BatteryType::LIPO_3S;   // FB-16 runs on a 3S LiPo
+#else
 constexpr BatteryType BATTERY_TYPE = BatteryType::SLA_12V;   // !!! set to your firing battery !!!
+#endif
 constexpr float  BAT_SENSE_MIN_V  = 4.0f;    // below this on PIN_BAT = divider not fitted
 constexpr int    BAT_LOW_PCT      = 20;      // OLED flashes LOW BAT, apps warn
+
+// ============================== FB-16 PANEL STATE ===========================
+#if FB16
+static bool  fbOk = false;                 // TCA9555 x2 + ADS1115 answered at boot: this really is an FB-16
+static bool  fbCharging = false, fbChgDone = false, fbPdIn = false;
+static float fbCell[3] = {-1, -1, -1};     // volts per cell, -1 = balance lead not plugged in
+static float fbPack = -1, fbVbus = -1;
+#endif
 
 // ============================== STATE =======================================
 enum class State : uint8_t { SAFE, ARMED, COUNTDOWN, SHOW };
@@ -409,12 +447,20 @@ static void sendStatus() {
 // Who we are (every INFO_INTERVAL_MS, separate from status so status stays one frame):
 // box number, board, release, and whether this box can use the LoRa backup.
 static void sendInfo() {
-  char buf[200];
-  snprintf(buf, sizeof(buf),
+  char buf[280];
+  int n = snprintf(buf, sizeof(buf),
            "{\"t\":\"info\",\"dev\":\"box\",\"box\":%u,\"hw\":\"%s\",\"ver\":\"%s\",\"fw\":%d,\"ch\":%d,\"lora\":%d,\"pfo\":%lu,\"pfs\":%lu,\"bp\":%d,\"bt\":\"%s\",\"bs\":%d,\"ota\":%d}",
-           BOX_NUMBER, PN_HW_NAME, FW_RELEASE, FW_VERSION, NUM_CHANNELS, (PN_HAS_LORA && pnLoraOk) ? 1 : 0,
+           BOX_NUMBER, BOX_HW_NAME, FW_RELEASE, FW_VERSION, NUM_CHANNELS, (PN_HAS_LORA && pnLoraOk) ? 1 : 0,
            (unsigned long)pfOpen, (unsigned long)pfStuck, batPct, batteryTypeName(), batSense ? 1 : 0,
            esp_ota_get_next_update_partition(nullptr) ? 1 : 0);
+#if FB16
+  // FB-16 extras: per-cell volts (-1 = balance lead not plugged in), charging, USB-C power, panel bus found
+  if (n > 0 && n < (int)sizeof(buf) - 90) {
+    snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"cells\":[%.2f,%.2f,%.2f],\"chg\":%d,\"usb\":%d,\"pnl\":%d}",
+             fbCell[0], fbCell[1], fbCell[2], fbCharging ? 1 : 0, fbPdIn ? 1 : 0, fbOk ? 1 : 0);
+  }
+#endif
+  (void)n;
   notify(buf, false);
 }
 
@@ -440,6 +486,9 @@ static void disarm(const char* reason);
 static void matchDetected(uint32_t mask);
 static void setTestMode(bool on, const char* why);
 
+#if FB16
+static void fbShortCheck(int i);
+#endif
 static bool startFire(int ch) {
   if (!(state == State::ARMED || state == State::SHOW)) return false;
   if (testMode) {
@@ -459,6 +508,9 @@ static bool startFire(int ch) {
   }
   shiftOutMask(outMask);
   digitalWrite(PIN_SR_OE, LOW);
+#if FB16
+  if (!testMode) fbShortCheck(i);
+#endif
   return true;
 }
 
@@ -944,6 +996,12 @@ static void handleCommand(char* cmd, Src src) {
   if (otaPendingVerify && (strcmp(cmd, "ARM") == 0 || strcmp(cmd, "TESTMODE 1") == 0)) { reject("firmware_unconfirmed"); return; }
   if (strncmp(cmd, "SHOW ", 5) == 0) { handleShowCommand(cmd + 5); return; }
 
+#if FB16
+  if (strcmp(cmd, "ARM") == 0 || strcmp(cmd, "TESTMODE 1") == 0) {
+    if (!fbOk)      { reject("wrong_board"); return; }   // FB-16 build on a board without the panel bus
+    if (fbCharging) { reject("charging");    return; }   // never armed while the charger is running
+  }
+#endif
   if (strcmp(cmd, "ARM") == 0) {
     if (millis() < BOOT_HOLDOFF_MS) { reject("boot_holdoff");   return; }
     if (state != State::SAFE)       { reject("not_safe_state"); return; }
@@ -1747,6 +1805,158 @@ static void servicePairing(uint32_t now) {
 }
 
 // ============================== SETUP / LOOP ================================
+
+// ============================== FB-16 PANEL =================================
+#if FB16
+// Panel bus on Wire1 (GPIO2 SDA / GPIO3 SCL):
+//   0x20 TCA9555: channel LEDs 1-16 (P00-P17)
+//   0x21 TCA9555: P00 board LED, P01 armed LED, P02 balance-tap enable, P03 /CHRG, P04 /DONE, P05 USB-C power good
+//   0x48 ADS1115: AIN0 cell 1 (x2), AIN1 cells 1-2 (x4), AIN2 pack (x5.7), AIN3 USB-C input (x11)
+//   0x3C SH1106 1.3" LCD on the LCD plug
+// The LED anodes sit on 5 V, so a LED is switched on by making its pin an output (driven low) and
+// off by making it an input; that keeps 5 V off the 3.3 V expander outputs.
+#include <Wire.h>
+#include <U8g2lib.h>
+constexpr uint8_t TCA_LED = 0x20, TCA_SYS = 0x21, ADS_ADDR = 0x48;
+constexpr uint16_t SYS_TAP_EN = 1 << 2, SYS_BRD = 1 << 0, SYS_ARM = 1 << 1;
+constexpr uint16_t SYS_CHRG = 1 << 3, SYS_DONE = 1 << 4, SYS_PG = 1 << 5;
+constexpr float SHORT_RATIO = 0.92f;      // channel side >= 92 % of the rail while firing = dead short
+constexpr uint32_t SHORT_CHECK_US = 3000; // look this long after the gate opens
+static TwoWire& pbus = Wire1;
+static U8G2_SH1106_128X64_NONAME_F_2ND_HW_I2C panel(U8G2_R0, U8X8_PIN_NONE);
+static bool fbLcd = false;
+static uint16_t fbLedCfg = 0xFFFF, fbSysCfg = 0xFFFF;
+static uint32_t fbFiredAt[NUM_CHANNELS] = {0};
+static uint32_t fbLastIo = 0, fbLastAdc = 0, fbLastLcd = 0;
+static int fbAdcCh = 0; static bool fbAdcBusy = false;
+static float fbRaw[4] = {-1, -1, -1, -1};
+
+static bool fbPing(uint8_t a) { pbus.beginTransmission(a); return pbus.endTransmission() == 0; }
+static bool fbW16(uint8_t a, uint8_t reg, uint16_t v) {
+  pbus.beginTransmission(a); pbus.write(reg); pbus.write(v & 0xFF); pbus.write(v >> 8); return pbus.endTransmission() == 0;
+}
+static int fbR16(uint8_t a, uint8_t reg, bool msbFirst = false) {
+  pbus.beginTransmission(a); pbus.write(reg);
+  if (pbus.endTransmission(false) != 0) return -1;
+  if (pbus.requestFrom(a, (uint8_t)2) != 2) return -1;
+  const int b0 = pbus.read(), b1 = pbus.read();
+  return msbFirst ? ((b0 << 8) | b1) : (b0 | (b1 << 8));
+}
+static void fbAdsStart(int ch) {           // single shot, +-4.096 V, 128 SPS, comparator off
+  const uint16_t cfg = 0x8000 | ((4 + ch) << 12) | (1 << 9) | (1 << 8) | (4 << 5) | 3;
+  pbus.beginTransmission(ADS_ADDR); pbus.write(1); pbus.write(cfg >> 8); pbus.write(cfg & 0xFF); pbus.endTransmission();
+}
+
+static void fbBegin() {
+  pbus.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);
+  fbOk = fbPing(TCA_LED) && fbPing(TCA_SYS) && fbPing(ADS_ADDR);
+  if (fbOk) {
+    fbW16(TCA_LED, 2, 0x0000); fbW16(TCA_LED, 6, 0xFFFF);               // all channel LEDs off
+    fbW16(TCA_SYS, 2, SYS_TAP_EN);                                      // tap enable high, LEDs low when enabled
+    fbSysCfg = 0xFFFF & ~SYS_TAP_EN; fbW16(TCA_SYS, 6, fbSysCfg);       // only tap enable is an output for now
+  } else {
+    lcdNote("Wrong board: ", "FB-16 firmware");
+    Serial.println("{\"t\":\"evt\",\"evt\":\"wrong_board\",\"need\":\"fb16\"}");
+  }
+  fbLcd = fbPing(0x3C);
+  if (fbLcd) { panel.setBusClock(400000); panel.begin(); panel.setContrast(160); }
+}
+
+/** Called right after a channel's gate opens: a dead short pulls the channel side up to the rail. */
+static void fbShortCheck(int i) {
+  delayMicroseconds(SHORT_CHECK_US);
+  digitalWrite(PIN_MUX_S0, i & 1); digitalWrite(PIN_MUX_S1, (i >> 1) & 1);
+  digitalWrite(PIN_MUX_S2, (i >> 2) & 1); digitalWrite(PIN_MUX_S3, (i >> 3) & 1);
+  delayMicroseconds(60);
+  const float vCh = readVolts(PIN_MUX_SIG, 2), vRail = readVolts(PIN_KEY, 2);
+  if (vRail >= KEY_ON_MIN_V && vCh >= vRail * SHORT_RATIO) {
+    const uint32_t bit = 1UL << i;
+    outMask &= ~bit; fireUntil[i] = millis();
+    shiftOutMask(outMask);
+    if (!outMask) digitalWrite(PIN_SR_OE, HIGH);
+    pfWatch &= ~bit;
+    emitFireCheck(i, "short");
+    lcdNote("Short: ch ", String(i + 1).c_str());
+  }
+  fbFiredAt[i] = millis();
+}
+
+static void fbDrawPanel() {
+  panel.clearBuffer();
+  panel.setFont(u8g2_font_6x10_tf);
+  char l[32];
+  snprintf(l, sizeof(l), "Box %u  FB-16  %s", BOX_NUMBER, FW_RELEASE); panel.drawStr(0, 9, l);
+  snprintf(l, sizeof(l), "%-9s key %s", stateName(state), keyOn ? "IN" : "out"); panel.drawStr(0, 20, l);
+  if (vBat > 0) snprintf(l, sizeof(l), "Bat %.1fV %d%%%s", vBat, batPct, fbCharging ? " CHG" : (fbChgDone ? " FULL" : ""));
+  else snprintf(l, sizeof(l), "Bat --");
+  panel.drawStr(0, 31, l);
+  if (fbCell[0] > 0) snprintf(l, sizeof(l), "%.2f %.2f %.2f V", fbCell[0], fbCell[1], fbCell[2]);
+  else snprintf(l, sizeof(l), "cells: plug in BAL");
+  panel.drawStr(0, 42, l);
+  const char* lk = (linked && bleConnected) ? "radio+phone" : linked ? "radio" : bleConnected ? "phone" : "no link";
+#if PN_HAS_LORA
+  snprintf(l, sizeof(l), "%s%s", lk, pnLoraOk ? " LoRa" : "");
+#else
+  snprintf(l, sizeof(l), "%s", lk);
+#endif
+  panel.drawStr(0, 52, l);
+  for (int i = 0; i < NUM_CHANNELS; i++) {                      // continuity: filled = match connected
+    const int x = i * 8, y = 55;
+    if (contMask & (1UL << i)) panel.drawBox(x, y, 7, 8); else panel.drawFrame(x, y, 7, 8);
+  }
+  panel.sendBuffer();
+}
+
+static void fbService(uint32_t now) {
+  if (!fbOk) {
+    if (fbLcd && now - fbLastLcd >= 1000) {
+      fbLastLcd = now; panel.clearBuffer(); panel.setFont(u8g2_font_6x10_tf);
+      panel.drawStr(0, 12, "FB-16 firmware, but"); panel.drawStr(0, 24, "no FB-16 panel bus."); panel.drawStr(0, 40, "Will not arm."); panel.sendBuffer();
+    }
+    return;
+  }
+  const bool busy = outMask || state == State::COUNTDOWN || state == State::SHOW;
+  // ADC: one channel per step, a conversion takes ~8 ms (skipped while firing or running a show)
+  if (!busy && now - fbLastAdc >= 25) {
+    fbLastAdc = now;
+    if (fbAdcBusy) {
+      const int raw = fbR16(ADS_ADDR, 0, true);
+      if (raw >= 0) fbRaw[fbAdcCh] = (int16_t)raw * 4.096f / 32768.0f;
+      fbAdcCh = (fbAdcCh + 1) % 4; fbAdcBusy = false;
+      if (fbAdcCh == 0) {
+        const float c1 = fbRaw[0] * 2.0f, c12 = fbRaw[1] * 4.0f;
+        fbPack = fbRaw[2] * 5.7f; fbVbus = fbRaw[3] * 11.0f;
+        if (c1 > 2.0f && c12 > c1 && fbPack > c12) { fbCell[0] = c1; fbCell[1] = c12 - c1; fbCell[2] = fbPack - c12; }
+        else fbCell[0] = fbCell[1] = fbCell[2] = -1;
+      }
+    } else { fbAdsStart(fbAdcCh); fbAdcBusy = true; }
+  }
+  // expanders every 100 ms: charger status in, LEDs out
+  if (now - fbLastIo >= 100) {
+    fbLastIo = now;
+    const int in = fbR16(TCA_SYS, 0);
+    if (in >= 0) { fbCharging = !(in & SYS_CHRG); fbChgDone = !(in & SYS_DONE); fbPdIn = !(in & SYS_PG); }
+    uint16_t led = 0;
+    for (int i = 0; i < NUM_CHANNELS; i++) {
+      const bool recent = fbFiredAt[i] && now - fbFiredAt[i] < 3000;
+      const bool on = recent ? ((now / 125) % 2) : (contMask >> i) & 1;
+      if (on) led |= 1 << i;
+    }
+    const uint16_t ledCfg = ~led;                                   // 0 = output (driven low) = LED on
+    if (ledCfg != fbLedCfg) { fbLedCfg = ledCfg; fbW16(TCA_LED, 6, ledCfg); }
+    const bool brd = fbCharging ? ((now / 500) % 2) : true;
+    const bool arm = state != State::SAFE;
+    uint16_t sysCfg = 0xFFFF & ~SYS_TAP_EN;
+    if (brd) sysCfg &= ~SYS_BRD;
+    if (arm) sysCfg &= ~SYS_ARM;
+    if (sysCfg != fbSysCfg) { fbSysCfg = sysCfg; fbW16(TCA_SYS, 6, sysCfg); }
+  }
+  // the LCD refresh blocks for ~25 ms, so it never runs while a channel is live or a show runs
+  const uint32_t lcdEvery = state == State::SAFE ? 500 : 2000;
+  if (fbLcd && !busy && now - fbLastLcd >= lcdEvery) { fbLastLcd = now; fbDrawPanel(); }
+}
+#endif
+
 void setup() {
   digitalWrite(PIN_SR_OE, HIGH);
   pinMode(PIN_SR_OE, OUTPUT);
@@ -1766,6 +1976,9 @@ void setup() {
   pinMode(PIN_BUTTON, INPUT_PULLUP);
 #if HAS_OLED
   displayBegin();
+#endif
+#if FB16
+  fbBegin();
 #endif
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_KEY, ADC_11db);
@@ -1858,6 +2071,9 @@ void loop() {
   // Desktop-armed: stop if neither radio has heard the PyroLink (v3: lost Bluetooth link).
   if (state != State::SAFE && owner == SRC_NET && !desktopLinked()) disarm("link_lost");
 
+#if FB16
+  if (state != State::SAFE && fbCharging) disarm("charging");
+#endif
   if (state != State::SAFE) {
     if (!keyOn)                                          disarm("key_off");
     else if (millis() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) disarm("heartbeat");
@@ -1916,5 +2132,8 @@ void loop() {
   static uint32_t lastInfo = 0;
   if (now - lastInfo >= INFO_INTERVAL_MS || !lastInfo) { lastInfo = now ? now : 1; sendInfo(); }
   displayUpdate();
+#if FB16
+  fbService(now);
+#endif
   delay(2);
 }

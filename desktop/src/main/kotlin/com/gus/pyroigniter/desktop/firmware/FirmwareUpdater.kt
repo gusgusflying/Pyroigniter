@@ -148,6 +148,7 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
         fire.anyLive -> "Disarm everything first"
         kind == DevKind.UNKNOWN -> "Pick what this board is (box or PyroLink)"
         board == null -> "Pick the board type"
+        kind == DevKind.LINK && board.boxOnly -> "${board.label} is a box board, not a PyroLink"
         kind == DevKind.BOX && d.keyIn == true -> "Take the arm key out of ${d.name} first"
         kind == DevKind.BOX && d.state != null && d.state != "SAFE" -> "${d.name} is ${d.state} — make it safe first"
         toolchainReady != true -> "Install the compiler first"
@@ -172,7 +173,8 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
      * Compiles and uploads. The caller has shown the confirmation dialog. [kind]/[board] can
      * override what the probe found (old firmware doesn't say which board it is).
      */
-    fun update(d: UsbDevice, kind: DevKind, board: Board, cfg: BuildConfig) {
+    fun update(d: UsbDevice, kind: DevKind, board: Board, cfgIn: BuildConfig) {
+        val cfg = if (kind == DevKind.BOX) cfgIn.forBoard(board) else cfgIn
         blocker(d, kind, board)?.let { fire.say(it); return }
         cfg.problems(kind).firstOrNull()?.let { fire.say(it); return }
         if (d.inUse) fire.disconnect()                           // free the port (nothing is live: checked above)
@@ -265,6 +267,7 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
         radioBlocker(no)?.let { fire.say(it); return }
         cfg.problems(DevKind.BOX).firstOrNull()?.let { fire.say(it); return }
         val board = Board.of(fire.box(no)?.hw) ?: return
+        val cfg = cfg.forBoard(board)                 // a box only ever gets the build for the board it reports
         boxPasskeys = boxPasskeys + (no to cfg.passkey)
         boxChannels = boxChannels + (no to cfg.channels)
         val what = "Box $no"

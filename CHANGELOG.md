@@ -25,6 +25,19 @@ Settings → Firmware updates.
 
 ---
 
+## Desktop 2.6.3 · box firmware 4.8.0 (2026-12-23)
+
+- **FB-16 PCB build.** The firmware update dialog asks which board to build for: Heltec V3 perfboard (8 channels), ESP32 DevKit (8 or 16), or FB-16 PCB (Heltec V3, 16 channels). Radio updates use the build matching the board the box reports (`hw`), so a box never gets the other board's firmware.
+- **FB-16 firmware:**
+  - 16 channels (mux S3 on GPIO33);
+  - panel bus on GPIO2/3: TCA9555 LED drivers for channels and board/armed LEDs, ADS1115 per-cell voltages, SH1106 1.3" LCD;
+  - 3S LiPo gauge;
+  - refuses to arm while charging, and disarms if charging starts;
+  - cuts a channel 3 ms after firing if it reads as a dead short;
+  - reports `hw: fb16` plus cells, charging and USB-C power in its info line;
+  - won't arm (`wrong_board`) on a board without the FB-16 panel bus.
+- **Perfboard and DevKit boxes:** unchanged apart from the version number.
+
 ## Desktop app
 
 ### 2.6.2 — 2026-11-29

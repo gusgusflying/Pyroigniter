@@ -236,7 +236,8 @@ static const char* const PN_REASONS[] = {
   "bad_countdown", "no_show_loaded", "bad_start", "bad_cue", "cue_too_late", "show_full",
   "channel_reused", "count_mismatch", "unknown_show_command", "bad_cd", "missing",
   "user", "user_abort", "heartbeat", "timeout", "link_lost", "disconnected", "show_complete",
-  "match_detected", "test_mode", "checking", "fire_check", "other" };
+  "match_detected", "test_mode", "checking", "fire_check",
+  "charging", "wrong_board", "other" };   // new names go before "other" so older builds still decode them as "other"
 constexpr uint8_t PN_REASON_COUNT = sizeof(PN_REASONS) / sizeof(PN_REASONS[0]);
 static uint8_t pnReasonCode(const char* r) {
   for (uint8_t i = 1; i < PN_REASON_COUNT; i++) if (strcmp(r, PN_REASONS[i]) == 0) return i;

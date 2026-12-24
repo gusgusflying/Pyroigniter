@@ -236,7 +236,7 @@ private fun UpdateDialog(state: AppState, d: UsbDevice, onClose: () -> Unit) {
     // re-read the saved passkey when the box number changes
     LaunchedEffect(boxNo) { boxNo.toIntOrNull()?.let { n -> u.boxPasskeys[n]?.let { passkey = "%06d".format(it) }; u.boxChannels[n]?.let { channels = it } } }
 
-    val cfg = BuildConfig(u.netKeyHex, u.wifiChannel, boxNo.toIntOrNull() ?: 0, passkey.toIntOrNull() ?: -1, channels)
+    val cfg = BuildConfig(u.netKeyHex, u.wifiChannel, boxNo.toIntOrNull() ?: 0, passkey.toIntOrNull() ?: -1, channels).let { if (kind == DevKind.BOX) it.forBoard(board) else it }
     val problems = cfg.problems(kind) + listOfNotNull(u.blocker(d, kind, board))
     val needsConfirm = kind == DevKind.BOX
     AlertDialog(
@@ -251,16 +251,26 @@ private fun UpdateDialog(state: AppState, d: UsbDevice, onClose: () -> Unit) {
                         Pill("Box", selected = kind == DevKind.BOX) { kind = DevKind.BOX }
                         Pill("PyroLink", selected = kind == DevKind.LINK) { kind = DevKind.LINK }
                     }
+                }
+                // The build is always picked here: the FB-16 PCB and a perfboard Heltec box report the
+                // same chip, and each needs its own firmware.
+                if (kind != DevKind.UNKNOWN) {
+                    Text("Build for:", fontSize = 13.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Board.entries.forEach { b -> Pill(b.label, selected = board == b) { board = b } }
+                        Board.choices(kind).forEach { b -> Pill(b.label, selected = board == b) { board = b } }
                     }
+                    if (kind == DevKind.BOX && board == Board.FB16 && d.board != Board.FB16)
+                        Text("⚠ FB-16 firmware is only for the FB-16 PCB. On a perfboard or DevKit box it won't arm.", color = Amber, fontSize = 12.sp)
+                    if (kind == DevKind.BOX && d.board == Board.FB16 && board != Board.FB16)
+                        Text("⚠ This box is an FB-16 PCB. The perfboard build won't run its LEDs, LCD, charger or channels 9–16.", color = Red, fontSize = 12.sp)
                 }
                 if (kind == DevKind.BOX) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(boxNo, { boxNo = it.filter(Char::isDigit).take(2) }, singleLine = true, label = { Text("Box number") }, modifier = Modifier.width(120.dp))
                         OutlinedTextField(passkey, { passkey = it.filter(Char::isDigit).take(6) }, singleLine = true, label = { Text("Bluetooth passkey") }, modifier = Modifier.width(170.dp))
-                        Pill("8 ch", selected = channels == 8) { channels = 8 }
-                        Pill("16 ch", selected = channels == 16, enabled = board != Board.HELTEC) { channels = 16 }
+                        val allowed = board?.channelChoices ?: listOf(8, 16)
+                        Pill("8 ch", selected = cfg.channels == 8, enabled = 8 in allowed) { channels = 8 }
+                        Pill("16 ch", selected = cfg.channels == 16, enabled = 16 in allowed) { channels = 16 }
                     }
                     if (passkey == "482913") Text("⚠ Default passkey: pick your own 6 digits.", color = Red, fontSize = 12.sp)
                     if (d.boxNo != null && boxNo.toIntOrNull() != d.boxNo) Text("⚠ Renumbering Box ${d.boxNo} to Box $boxNo.", color = Amber, fontSize = 12.sp)

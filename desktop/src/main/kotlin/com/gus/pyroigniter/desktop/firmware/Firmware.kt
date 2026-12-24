@@ -32,13 +32,24 @@ object Release {
 
 enum class DevKind(val label: String) { BOX("PyroIgniter box"), LINK("PyroLink"), UNKNOWN("Unknown ESP32") }
 
-/** The two boards the firmware supports, and the Arduino board IDs (FQBN) they build with. */
-enum class Board(val wire: String, val label: String, val boxFqbn: String, val linkFqbn: String) {
+/**
+ * The boards the firmware supports, and the Arduino board IDs (FQBN) they build with.
+ * FB16 is the custom 16-channel PCB: same Heltec V3, but its own build (panel bus, LCD, charger,
+ * cell monitor). That build refuses to arm on any other board, and the perfboard builds don't drive
+ * the FB-16's extra hardware, so the board is always picked explicitly.
+ */
+enum class Board(val wire: String, val label: String, val boxFqbn: String, val linkFqbn: String, val boxOnly: Boolean = false) {
     HELTEC("heltec_v3", "Heltec WiFi LoRa 32 V3", "esp32:esp32:heltec_wifi_lora_32_V3", "esp32:esp32:heltec_wifi_lora_32_V3"),
     // Boxes on a DevKit use the two-slot layout (firmware 4.7+) so they can take updates over the radio.
-    DEVKIT("devkit", "ESP32 DevKit (no LoRa)", "esp32:esp32:esp32:PartitionScheme=min_spiffs", "esp32:esp32:esp32");
+    DEVKIT("devkit", "ESP32 DevKit (no LoRa)", "esp32:esp32:esp32:PartitionScheme=min_spiffs", "esp32:esp32:esp32"),
+    FB16("fb16", "FB-16 PCB (Heltec V3, 16 ch)", "esp32:esp32:heltec_wifi_lora_32_V3", "esp32:esp32:heltec_wifi_lora_32_V3", boxOnly = true);
     fun fqbn(kind: DevKind) = if (kind == DevKind.LINK) linkFqbn else boxFqbn
-    companion object { fun of(wire: String?) = entries.firstOrNull { it.wire == wire } }
+    /** Channel counts this board's box build allows. */
+    val channelChoices: List<Int> get() = when (this) { HELTEC -> listOf(8); FB16 -> listOf(16); DEVKIT -> listOf(8, 16) }
+    companion object {
+        fun of(wire: String?) = entries.firstOrNull { it.wire == wire }
+        fun choices(kind: DevKind) = entries.filter { kind == DevKind.BOX || !it.boxOnly }
+    }
 }
 
 /** One ESP32 on a USB port, as far as a probe could tell. */
@@ -82,7 +93,8 @@ object Bundle {
 }
 
 /** What gets baked into a build (PyroConfig.h). Network key + Wi-Fi channel must match on every board. */
-data class BuildConfig(val netKeyHex: String, val wifiChannel: Int, val boxNo: Int = 1, val passkey: Int = 482913, val channels: Int = 8) {
+data class BuildConfig(val netKeyHex: String, val wifiChannel: Int, val boxNo: Int = 1, val passkey: Int = 482913, val channels: Int = 8,
+                       val fb16: Boolean = false) {
     fun problems(kind: DevKind): List<String> = buildList {
         if (!Regex("[0-9a-fA-F]{64}").matches(netKeyHex)) add("Network key must be 64 hex characters (32 bytes)")
         if (wifiChannel !in 1..13) add("Wi-Fi channel must be 1–13")
@@ -90,6 +102,7 @@ data class BuildConfig(val netKeyHex: String, val wifiChannel: Int, val boxNo: I
             if (boxNo !in 1..16) add("Box number must be 1–16")
             if (passkey !in 0..999_999) add("Bluetooth passkey must be 6 digits")
             if (channels != 8 && channels != 16) add("Channels must be 8 or 16")
+            if (fb16 && channels != 16) add("The FB-16 board has 16 channels")
         }
     }
 
@@ -104,9 +117,14 @@ data class BuildConfig(val netKeyHex: String, val wifiChannel: Int, val boxNo: I
                 appendLine("#define PYRO_BOX_NUMBER $boxNo")
                 appendLine("#define PYRO_BLE_PASSKEY $passkey")
                 appendLine("#define PYRO_NUM_CHANNELS $channels")
+                if (fb16) appendLine("#define PYRO_HW_FB16 1")
             }
         }
     }
+
+    /** This config, built for [board] (FB-16 forces its own build and 16 channels). */
+    fun forBoard(board: Board?) = if (board == Board.FB16) copy(fb16 = true, channels = 16)
+                                  else copy(fb16 = false, channels = if (board == Board.HELTEC) 8 else channels)
 
     companion object {
         /** The key in PyroNet.h as shipped. Boards flashed from the Arduino IDE without changing it use this. */

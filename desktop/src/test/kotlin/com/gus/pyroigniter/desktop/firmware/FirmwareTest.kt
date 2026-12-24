@@ -11,7 +11,7 @@ class FirmwareTest {
         assertTrue(Release.older("4.1.9", "4.2.0"))
         assertTrue(!Release.older("4.2.0", "4.2.0"))
         assertTrue(!Release.older("4.10.0", "4.2.0"))
-        assertEquals("4.7.0", Bundle.box); assertEquals("1.5.0", Bundle.link)
+        assertEquals("4.8.0", Bundle.box); assertEquals("1.5.0", Bundle.link)
     }
 
     @Test fun configHeaderAndChecks() {
@@ -36,9 +36,9 @@ class FirmwareTest {
         assertTrue(tc.ready(), "toolchain ready")
         val tmp = Toolchain.tempDir()
         val log = StringBuilder()
-        for ((kind, board) in listOf(DevKind.BOX to Board.HELTEC, DevKind.BOX to Board.DEVKIT, DevKind.LINK to Board.HELTEC, DevKind.LINK to Board.DEVKIT)) {
+        for ((kind, board) in listOf(DevKind.BOX to Board.HELTEC, DevKind.BOX to Board.DEVKIT, DevKind.BOX to Board.FB16, DevKind.LINK to Board.HELTEC, DevKind.LINK to Board.DEVKIT)) {
             val sketch = Bundle.extract(kind, File(tmp, "${kind}_$board"))
-            val cfg = BuildConfig(BuildConfig.randomKey(), 11, boxNo = 5, passkey = 246810, channels = 8)
+            val cfg = BuildConfig(BuildConfig.randomKey(), 11, boxNo = 5, passkey = 246810, channels = 8).forBoard(board)
             File(sketch, "PyroConfig.h").writeText(cfg.header(kind))
             val out = File(tmp, "out_${kind}_$board").apply { mkdirs() }
             val ok = tc.compile(sketch, board.fqbn(kind), out, { log.appendLine(it) })
@@ -47,6 +47,28 @@ class FirmwareTest {
             println("compiled $kind for $board")
         }
         tmp.deleteRecursively()
+    }
+}
+
+class Fb16BuildTest {
+    @Test fun fb16BuildIsSixteenChannelsAndFlagged() {
+        val cfg = BuildConfig(BuildConfig.DEFAULT_KEY, 6, boxNo = 3, channels = 8).forBoard(Board.FB16)
+        val h = cfg.header(DevKind.BOX)
+        assertTrue("#define PYRO_HW_FB16 1" in h, h)
+        assertTrue("#define PYRO_NUM_CHANNELS 16" in h, h)
+        assertTrue(cfg.problems(DevKind.BOX).isEmpty())
+    }
+    @Test fun perfboardBuildsNeverGetTheFb16Flag() {
+        for (b in listOf(Board.HELTEC, Board.DEVKIT)) {
+            val h = BuildConfig(BuildConfig.DEFAULT_KEY, 6, channels = 16, fb16 = true).forBoard(b).header(DevKind.BOX)
+            assertTrue("PYRO_HW_FB16" !in h, "$b: $h")
+        }
+        assertTrue("#define PYRO_NUM_CHANNELS 8" in BuildConfig(BuildConfig.DEFAULT_KEY, 6, channels = 16).forBoard(Board.HELTEC).header(DevKind.BOX))
+    }
+    @Test fun fb16IsABoxOnlyBoardAndReportsAsFb16() {
+        assertTrue(Board.FB16 !in Board.choices(DevKind.LINK))
+        assertTrue(Board.FB16 in Board.choices(DevKind.BOX))
+        assertTrue(Board.of("fb16") == Board.FB16)
     }
 }
 

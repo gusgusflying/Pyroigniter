@@ -26,7 +26,7 @@ Order files are in `order/`, the KiCad 7 board in `kicad/` (`fb16.kicad_pcb`, wi
    - Outer copper **2 oz** if it's offered at a price you're happy with; 1 oz works.
    - Leave **Remove order number** at its default, or pay to have it moved off the top silkscreen.
 3. Turn on **PCB Assembly**: **Standard**, assemble **top side**, **5** boards. Tooling holes: let JLC add them.
-4. Upload `FB16-BOM.csv` and `FB16-CPL.csv`. F1 (fuse holder) isn't in the BOM, because JLC is out of stock; you fit it yourself. Every part should match. If JLC flags a part as short of stock, pick the suggested equivalent with the same value and package.
+4. Upload `FB16-BOM.csv` and `FB16-CPL.csv`. F1 (fuse holder) and U17 (CH340C, camera programming chip) aren't in the BOM, because JLC is out of stock; you fit them yourself. Every part should match. If JLC flags a part as short of stock, pick the suggested equivalent with the same value and package.
 5. On the placement preview, check these parts. Their pin 1 or their opening should match the silkscreen; rotate any that don't:
    - the two USB-C sockets and the USB-A socket (openings face the board edge);
    - the XT60 (opening faces the right edge);
@@ -47,6 +47,7 @@ Order files are in `order/`, the KiCad 7 board in `kicad/` (`fb16.kicad_pcb`, wi
 | 16-way 3.5 mm pluggable plug, DB2EK-3.5-16P-GN-S (LCSC C430568) | 2 | Mates with the board's two firing headers. Order from LCSC with the board, or buy any 3.5 mm 16-way "2EDGK" plug |
 | JST-XH housings + crimped leads (2, 3, 4, 6, 9 pin) | 1 kit | Pre-crimped XH lead kits are easiest |
 | Keystone 3557-2 ATO fuse holder (DigiKey/Mouser) | 1 | Not stocked at JLC: F1 is left off the assembly; solder it in yourself |
+| CH340C (SOP-16) | 1 | U17, for the camera's USB-C programming port; only needed for flashing the camera chip. Not a CH340G (that one needs a crystal) |
 | 20 A ATO blade fuse | 1–2 | |
 | 3S LiPo with XT60 male + 4-pin XH balance lead | 1 | |
 | Arm key switch, battery-disconnect type | 1 | Wires to the KEY screw terminal |
