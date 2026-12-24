@@ -55,7 +55,7 @@ constexpr int PIN_LED      = 2;
 #endif
 
 constexpr int      FW_VERSION       = 1;      // protocol generation
-#define FW_RELEASE "1.5.0"                     // this build (the desktop updater compares it)
+#define FW_RELEASE "1.5.1"                     // this build (the desktop updater compares it)
 constexpr uint32_t SERIAL_BAUD      = 460800;
 constexpr int      MAX_BOXES        = 16;     // box numbers 1..16
 constexpr uint32_t HOST_TIMEOUT_MS  = 3000;
@@ -944,7 +944,9 @@ void loop() {
   processRadio();
   serviceLora();
 
-  if (hostAlive && now - lastHostPing > HOST_TIMEOUT_MS) {
+  // Fresh millis(), not `now`: readHost() may have set these after `now` was read, and the
+  // unsigned difference would wrap and tell every box the computer is gone.
+  if (hostAlive && millis() - lastHostPing > HOST_TIMEOUT_MS) {
     hostAlive = false;
     clkRun = false;
     broadcastCmd("LOST", true);                // ESP-NOW boxes now; LoRa boxes stop hearing polls
@@ -957,7 +959,7 @@ void loop() {
     if (!fired && now - downSince > 50) { fired = true; abortAll("abort_button"); }
   } else { downSince = 0; fired = false; }
 
-  if (clkRun && now - lastClkAt > CLK_STALE_MS) lastClkErr = 0;
+  if (clkRun && millis() - lastClkAt > CLK_STALE_MS) lastClkErr = 0;
 
   if (now - lastBeacon >= (clkRun ? BEACON_RUN_MS : BEACON_IDLE_MS)) { lastBeacon = now; sendBeacons(); }
   updatePaths();

@@ -102,7 +102,7 @@ Try it in a dry run with "fired matches stay closed" (Settings → Testing / dry
 - Any other line repeated back-to-back stacks the same way.
 
 ## Firmware updates
-Fire panel → **Firmware**. The app carries box firmware **4.7.0** and PyroLink firmware **1.5.0**.
+Fire panel → **Firmware**. The app carries box firmware **4.8.1** and PyroLink firmware **1.5.1**.
 
 **Setup, once:**
 1. Click **Install compiler**. It downloads the Arduino command-line compiler, the ESP32 board package 3.3.13, U8g2 and RadioLib: a ~1.2 GB download, ~4 GB on disk.
@@ -126,7 +126,7 @@ Fire panel → **Firmware**. The app carries box firmware **4.7.0** and PyroLink
 - A box whose status shows the key IN is refused.
 - The PyroLink the app is connected to is disconnected first.
 
-**Over the radio (2.5+):** boxes on 4.7+ update without a cable, through the PyroLink (1.5+) over ESP-NOW. Click **Update over radio…**, check the passkey, confirm key out and no matches, then **Compile & send**. About 1–3 minutes per box, then the app waits for the box to link back with the new version. The box must be SAFE, key out, on ESP-NOW (not LoRa); it checks the whole image (checksum, built for this box, Espressif's image check) before switching, and returns to its old firmware by itself if the new one can't link back within 2 minutes. First time: update the PyroLink by USB, then each box by USB once (DevKit boxes also move to the two-slot flash layout then); after that, radio updates.
+**Over the radio (2.5+):** boxes on 4.8.1+ update without a cable, through the PyroLink (1.5+) over ESP-NOW. Click **Update over radio…**, check the passkey, confirm key out and no matches, then **Compile & send**. About 1–3 minutes per box, then the app waits for the box to link back with the new version. The box must be SAFE, key out, on ESP-NOW (not LoRa); it checks the whole image (checksum, built for this box, Espressif's image check) before switching, and returns to its old firmware by itself if the new one can't link back within 2 minutes. First time: update the PyroLink by USB, then each box by USB once (DevKit boxes also move to the two-slot flash layout then); after that, radio updates.
 
 Boards older than 4.2 / 1.2 don't say what they are: pick box or PyroLink and the board type in the dialog. If an upload keeps failing at "Connecting…", hold the board's BOOT/PRG button while it connects.
 

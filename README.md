@@ -32,7 +32,7 @@ Everything is on the **[Releases page](https://github.com/gusgusflying/Pyroignit
 |---|---|---|
 | **Desktop app** (Linux x64) | `pyroigniter_<ver>_amd64.deb` (Ubuntu / Debian) or `PyroIgniter-<ver>-lubuntu.tar.gz` (any distro, no root) | Checks for updates at start-up and every 6 h, and installs them in place. |
 | **Android app** | `PyroIgniter-v<ver>.apk` | Checks for updates each time it opens. |
-| **Box + PyroLink firmware** | `PyroIgniter-firmware-<ver>.zip`: prebuilt images and a flash script | From the desktop app: Settings → Firmware updates. Boxes on 4.7+ update over the radio. |
+| **Box + PyroLink firmware** | `PyroIgniter-firmware-<ver>.zip`: prebuilt images and a flash script | From the desktop app: Settings → Firmware updates. Boxes on 4.8.1+ update over the radio. |
 
 Version history: [CHANGELOG.md](CHANGELOG.md).
 

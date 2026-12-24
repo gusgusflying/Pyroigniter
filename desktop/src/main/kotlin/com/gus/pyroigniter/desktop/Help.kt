@@ -92,7 +92,7 @@ table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:3px 8px;text-
 <h2>Firmware updates</h2>
 <ul><li>Settings → Firmware updates. One-time: Install compiler (about 1.2 GB download).</li>
 <li><b>USB</b>: plug the board in, Update…, check box number, passkey and channels, confirm key out and no matches, Compile &amp; upload (1–3 minutes).</li>
-<li><b>Over the radio</b> (box 4.7+, PyroLink 1.5+, ESP-NOW): Update over radio… The box must be SAFE with the key out. It checks the image (SHA-256, built for this box and board, ESP32 image check) before switching, and returns to its old firmware if the new one doesn't link back within 2 minutes.</li>
+<li><b>Over the radio</b> (box 4.8.1+, PyroLink 1.5+, ESP-NOW): Update over radio… The box must be SAFE with the key out. It checks the image (SHA-256, built for this box and board, ESP32 image check) before switching, and returns to its old firmware if the new one doesn't link back within 2 minutes.</li>
 <li><b>Network settings</b>: network key and Wi-Fi channel, the same on every board. A new key means re-flashing every board.</li>
 <li>Box: hold PRG/BOOT 5 s while SAFE to forget paired phones.</li></ul>
 

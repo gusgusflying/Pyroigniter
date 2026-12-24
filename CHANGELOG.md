@@ -12,7 +12,9 @@ Which versions go together:
 
 | Desktop | Android | Box | PyroLink |
 |---|---|---|---|
-| 2.6.x | 3.16 – 3.22 | 4.7.0 | 1.5.0 |
+| 2.6.4 | 3.16 – 3.22 | 4.8.1 | 1.5.1 |
+| 2.6.3 | 3.16 – 3.22 | 4.8.0 | 1.5.0 |
+| 2.6.0 – 2.6.2 | 3.16 – 3.22 | 4.7.0 | 1.5.0 |
 | 2.5.x | 3.15 | 4.7.0 | 1.5.0 |
 | 2.4.7 | 3.14 | 4.6.1 | 1.4.0 |
 | 2.4.6 | 3.13 | 4.6.0 | 1.4.0 |
@@ -24,6 +26,13 @@ Each desktop release carries the box and PyroLink firmware listed next to it, an
 Settings → Firmware updates.
 
 ---
+
+## Desktop 2.6.4 · box firmware 4.8.1 · PyroLink 1.5.1 (2026-12-24)
+
+- **Box: no more disarm right after arming.** ARM could be followed at once by `disarmed: timeout`, because the 60 s idle timer compared against a clock reading taken before the command was handled. The 60 s limit itself is unchanged.
+- **Box:** the same mistake could stop a radio update with "no data". Update boxes on 4.7.0 or 4.8.0 by USB this once; the app asks for it.
+- **PyroLink:** the same mistake could make it decide the computer was gone and disarm the boxes.
+- `firmware-v3` and `firmware-arduino`: same arm timer and heartbeat fix.
 
 ## Desktop 2.6.3 · box firmware 4.8.0 (2026-12-23)
 
