@@ -765,7 +765,7 @@ void loop() {
   // Abort conditions common to every live state
   if (state != State::SAFE) {
     if (!keyOn)                                         disarm("key_off");
-    else if (now - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) disarm("heartbeat");
+    else if (millis() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) disarm("heartbeat");
   }
 
   switch (state) {
@@ -775,7 +775,9 @@ void loop() {
       break;
 
     case State::ARMED: {
-      if (now - lastActivity > ARM_IDLE_TIMEOUT_MS) { disarm("timeout"); break; }
+      // Fresh millis(), not `now`: a command handled earlier in this pass can set lastActivity
+      // after `now` was read, and the unsigned difference would wrap and disarm at once.
+      if (millis() - lastActivity > ARM_IDLE_TIMEOUT_MS) { disarm("timeout"); break; }
       bool on = (now / 150) % 2;
       digitalWrite(PIN_BUZZER, on);
       digitalWrite(PIN_LED, on);

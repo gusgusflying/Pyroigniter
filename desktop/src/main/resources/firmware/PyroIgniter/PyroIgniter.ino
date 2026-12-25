@@ -163,7 +163,7 @@ constexpr uint32_t BLE_PASSKEY = 482913;          // !!! CHANGE THIS before use 
 static const char PYRO_ID[] = "\x02PYRO-ID;box=" PYRO_ID_BOX ";hw=" BOX_HW_NAME ";\x03";
 static char        DEVICE_NAME[24];               // "PyroIgniter-<BOX_NUMBER>"
 constexpr int     FW_VERSION = 4;               // protocol generation (the apps check this)
-#define FW_RELEASE "4.8.0"                        // this build (the desktop updater compares it)
+#define FW_RELEASE "4.8.1"                        // this build (the desktop updater compares it)
 
 constexpr float DIVIDER_RATIO     = (100.0f + 20.0f) / 20.0f;
 constexpr float KEY_ON_MIN_V      = 6.0f;
@@ -1197,7 +1197,8 @@ static void otaService(uint32_t now) {
   if (!otaActive) return;
   if (state != State::SAFE) { otaStop("not safe"); return; }
   if (keyOn) { otaStop("key in"); return; }
-  if (now - otaLastRx > OTA_IDLE_MS) otaStop("no data");
+  // Fresh millis(): processRadio() may have set otaLastRx after `now` was read.
+  if (millis() - otaLastRx > OTA_IDLE_MS) otaStop("no data");
 }
 
 // A firmware that came over the air keeps its place once it has proven it can talk to a
@@ -1938,7 +1939,7 @@ static void fbService(uint32_t now) {
     if (in >= 0) { fbCharging = !(in & SYS_CHRG); fbChgDone = !(in & SYS_DONE); fbPdIn = !(in & SYS_PG); }
     uint16_t led = 0;
     for (int i = 0; i < NUM_CHANNELS; i++) {
-      const bool recent = fbFiredAt[i] && now - fbFiredAt[i] < 3000;
+      const bool recent = fbFiredAt[i] && millis() - fbFiredAt[i] < 3000;
       const bool on = recent ? ((now / 125) % 2) : (contMask >> i) & 1;
       if (on) led |= 1 << i;
     }
@@ -2049,7 +2050,7 @@ void loop() {
   if (beepUntil && (int32_t)(now - beepUntil) >= 0) { beepUntil = 0; buzzerTone(0); }
   // No-match test: anything showing continuity, armed or not, ends the test (and disarms).
   if (testMode && contMask) matchDetected(contMask);
-  if (testMode && state == State::SAFE && now - testModeAt > TEST_MODE_MAX_IDLE_MS) setTestMode(false, "timeout");
+  if (testMode && state == State::SAFE && millis() - testModeAt > TEST_MODE_MAX_IDLE_MS) setTestMode(false, "timeout");
 
   processRadio();
   processLora();
@@ -2086,7 +2087,9 @@ void loop() {
       break;
 
     case State::ARMED: {
-      if (now - lastActivity > ARM_IDLE_TIMEOUT_MS) { disarm("timeout"); break; }
+      // Fresh millis(), not `now`: a command handled earlier in this pass can set lastActivity
+      // after `now` was read, and the unsigned difference would wrap and disarm at once.
+      if (millis() - lastActivity > ARM_IDLE_TIMEOUT_MS) { disarm("timeout"); break; }
       // test mode: double chirp every second instead of the fast armed beep
       bool on = testMode ? ((now % 1000) < 60 || ((now % 1000) > 160 && (now % 1000) < 220)) : (now / 150) % 2;
       buzzerSet(on);

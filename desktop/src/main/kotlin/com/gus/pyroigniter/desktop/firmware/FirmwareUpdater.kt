@@ -56,8 +56,8 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
     private val alerted = HashSet<String>()
 
     companion object {
-        /** First releases that can do radio updates. */
-        const val RADIO_BOX = "4.7.0"
+        /** First releases that can do radio updates. Boxes 4.7.0 and 4.8.0 have a timer bug that can stop one part-way: USB once. */
+        const val RADIO_BOX = "4.8.1"
         const val RADIO_LINK = "1.5.0"
     }
     private var watching = false
@@ -228,7 +228,7 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
         } finally { tmp.deleteRecursively() }
     }
 
-    // ---------------------------------------------------------------- over the radio (box 4.7+, PyroLink 1.5+)
+    // ---------------------------------------------------------------- over the radio (box 4.8.1+, PyroLink 1.5+)
     /** Why box [no] can't be updated over the radio right now, or null. */
     fun radioBlocker(no: Int): String? {
         val b = fire.box(no) ?: return "Box $no isn't linked"
