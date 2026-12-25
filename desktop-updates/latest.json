@@ -1,8 +1,8 @@
 {
-  "version": "2.6.3",
-  "file": "desktop-updates/PyroIgniter-update-2.6.3.pyroupdate",
-  "size": 1446105,
-  "sha256": "a343d00be22a743df81f2c31134f502d38ea4e59ee049751eb40beeeab8a7af5",
+  "version": "2.6.5",
+  "file": "desktop-updates/PyroIgniter-update-2.6.5.pyroupdate",
+  "size": 1475634,
+  "sha256": "ebbb2ca34922b3cac4a71b898f2ac8f544aa369566bdb387a3676a8d44b833ee",
   "deps": "3232b08b98999a28",
-  "notes": "Box firmware 4.8.0 with a new build for the FB-16 PCB. In Settings \u2192 Firmware updates, the update dialog now asks which board to build for: Heltec V3 perfboard, ESP32 DevKit, or FB-16 PCB (Heltec V3, 16 channels). Perfboard and DevKit boxes keep their own build. Radio updates always use the build for the board the box reports. The FB-16 build won't arm on any other board."
+  "notes": "Fixes boxes disarming right after arming (box firmware 4.8.1, PyroLink 1.5.1). After updating the app, flash the PyroLink and every box by USB once: Settings \u2192 Firmware updates. From now on, new firmware downloads there without an app update. Compiled and tested on a computer, not yet on a real board: bench test with a bulb or 2 \u03a9 load before connecting e-matches."
 }
