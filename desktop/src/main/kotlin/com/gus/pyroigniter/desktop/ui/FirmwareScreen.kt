@@ -58,10 +58,11 @@ fun FirmwarePanel(state: AppState) {
             TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) "Hide network settings" else "Network settings") }
         }
         if (u.netKeyHex == BuildConfig.DEFAULT_KEY) DefaultKeyWarning { showSettings = true }
+        FirmwareSource(u)
         when (u.toolchainReady) {
             null -> Text("Checking the compiler…", color = Muted, fontSize = 12.sp)
             false -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Updates need the compiler (one-time, ~1.2 GB download).",
+                Text("Updates need the compiler (ESP32 package ${Bundle.esp32Core}, up to ~1.2 GB download).",
                      color = Amber, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Button(onClick = { u.installToolchain() }, enabled = u.busy == null) { Text("Install compiler") }
             }
@@ -109,6 +110,32 @@ fun FirmwarePanel(state: AppState) {
     }
     updating?.let { d -> UpdateDialog(state, d) { updating = null } }
     radioUpdating?.let { no -> RadioUpdateDialog(state, no) { radioUpdating = null } }
+}
+
+/** Which firmware this app flashes, and newer firmware from GitHub (no app update needed). */
+@Composable
+private fun FirmwareSource(u: com.gus.pyroigniter.desktop.firmware.FirmwareUpdater) {
+    val idle = !u.downloading && !u.feed.checking && u.switchBlocker() == null
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Box ${Bundle.box} · PyroLink ${Bundle.link}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text((if (Bundle.downloaded != null) "downloaded" else "built into the app") + (u.feed.status?.let { " · $it" } ?: ""), color = Muted, fontSize = 12.sp)
+            }
+            if (Bundle.downloaded != null) TextButton(onClick = { u.useBuiltIn() }, enabled = idle) { Text("Use built-in ${Bundle.builtIn.box} / ${Bundle.builtIn.link}") }
+            OutlinedButton(onClick = { u.checkFeedNow() }, enabled = !u.feed.checking && !u.downloading) { Text(if (u.feed.checking) "Checking…" else "Check for firmware") }
+        }
+        u.feed.online?.let { f ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("⬆ New firmware: ${f.label}", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (f.notes.isNotBlank()) Text(f.notes, color = Muted, fontSize = 12.sp)
+                }
+                Button(onClick = { u.getOnline() }, enabled = idle) { Text(if (u.downloading) "Downloading…" else "Download firmware") }
+            }
+        }
+        u.feedMessage?.let { Text(it, color = if (it.startsWith("✓")) Green else if (it.startsWith("✗")) Red else Amber, fontSize = 12.sp) }
+    }
 }
 
 /** Confirm a firmware update over the radio for one box. */

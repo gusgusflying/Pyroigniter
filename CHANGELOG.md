@@ -12,6 +12,7 @@ Which versions go together:
 
 | Desktop | Android | Box | PyroLink |
 |---|---|---|---|
+| 2.6.5 | 3.16 – 3.22 | 4.8.1 or newer | 1.5.1 or newer |
 | 2.6.4 | 3.16 – 3.22 | 4.8.1 | 1.5.1 |
 | 2.6.3 | 3.16 – 3.22 | 4.8.0 | 1.5.0 |
 | 2.6.0 – 2.6.2 | 3.16 – 3.22 | 4.7.0 | 1.5.0 |
@@ -23,9 +24,17 @@ Which versions go together:
 | 2.4.2 – 2.4.3 | 3.9 | 4.3.0 | 1.3.0 |
 
 Each desktop release carries the box and PyroLink firmware listed next to it, and flashes it from
-Settings → Firmware updates.
+Settings → Firmware updates. From 2.6.5 it can also download newer firmware there.
 
 ---
+
+## Desktop 2.6.5 (2026-12-25)
+
+- **New firmware without an app update.** The app checks GitHub for box and PyroLink firmware at start, every 6 h, and from Settings → Firmware updates → **Check for firmware**. **Download firmware** makes it the version the app flashes; boards change only when you update them, with the same confirmations as before.
+- Downloads are checked (size, SHA-256, file names, version) and kept for offline use. Your network key, box numbers and passkeys stay on the computer. Firmware can't be switched while anything is armed, a show is running or a board is being flashed. **Use built-in** goes back.
+- The compiler check now looks at the exact library versions, not only the names.
+- Built with the same libraries as 2.6.0 – 2.6.3, so those apps update from GitHub without an installer. The 2.6.4 .deb was built with other libraries and can't take it.
+- Not yet run on a real board. Bench test with a bulb or 2 Ω load first.
 
 ## Desktop 2.6.4 · box firmware 4.8.1 · PyroLink 1.5.1 (2026-12-24)
 

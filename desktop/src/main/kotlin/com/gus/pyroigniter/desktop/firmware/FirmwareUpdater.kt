@@ -22,12 +22,14 @@ import java.io.File
  *    release) by listening to it, never while anything is armed.
  *  - Raises an alert when the app carries newer firmware than a plugged-in board, the
  *    connected PyroLink, or a box heard over the radio (that one has to be plugged in to update).
- *  - Update = compile the bundled sketch with this app's settings (PyroConfig.h) using
+ *  - New firmware can come from GitHub without an app update ([FirmwareFeed]). It's downloaded only
+ *    when the user asks, and flashed only through the same confirmations.
+ *  - Update = compile the bundled (or downloaded) sketch with this app's settings (PyroConfig.h) using
  *    arduino-cli, then upload it over USB, then listen again to confirm the new release.
  * Safeties: nothing may be armed or running; a box must have its arm key OUT; the
  * PyroLink this app is using is disconnected first; the user confirms every update.
  */
-class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain = Toolchain()) {
+class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain = Toolchain(), val feed: FirmwareFeed = FirmwareFeed()) {
     private val scope = CoroutineScope(SupervisorJob() + FireState.Ui)
 
     var devices by mutableStateOf<List<UsbDevice>>(emptyList()); private set
@@ -82,7 +84,11 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
     fun start() {
         if (watching) return
         watching = true
-        scope.launch(Dispatchers.IO) { val r = tools.ready(); withContext(FireState.Ui) { toolchainReady = r } }
+        scope.launch {
+            val p = withContext(Dispatchers.IO) { feed.load() }
+            if (p != null && switchBlocker() == null) Bundle.downloaded = p
+            checkTools()
+        }
         scope.launch {
             var tick = 0
             while (isActive) {
@@ -91,6 +97,77 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
                 delay(2000)
             }
         }
+    }
+
+    /** Is the compiler there, with the versions the current firmware needs? */
+    private fun checkTools() {
+        val p = Bundle.current
+        toolchainReady = null
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { tools.ready() }
+            if (p === Bundle.current && busy == null) toolchainReady = r      // else a newer check, or the install itself, sets it
+        }
+    }
+
+    // ---------------------------------------------------------------- new firmware without an app update
+    var downloading by mutableStateOf(false); private set
+    var feedMessage by mutableStateOf<String?>(null); private set
+    private var announcedFeed: String? = null
+
+    /** Why the firmware can't be switched right now, or null. */
+    fun switchBlocker(): String? = when {
+        busy != null -> "$busy…"
+        fire.run != null -> "A show is running"
+        fire.anyLive -> "Disarm everything first"
+        else -> null
+    }
+
+    /** Looks for newer firmware online and says so once per version. */
+    suspend fun checkFeed() {
+        if (feed.checking || downloading) return
+        val f = withContext(Dispatchers.IO) { feed.check() } ?: return
+        if (f.label != announcedFeed) {
+            announcedFeed = f.label
+            fire.say("⬆ New firmware (${f.label}) is available · Settings → Firmware updates")
+        }
+    }
+    fun checkFeedNow() { scope.launch { checkFeed() } }
+
+    /** Downloads the firmware [feed] found and makes it the one this app flashes. No board is touched. */
+    fun getOnline() {
+        val f = feed.online ?: return
+        if (downloading) return
+        switchBlocker()?.let { feedMessage = "✗ $it"; return }
+        downloading = true; feedMessage = null
+        scope.launch {
+            try {
+                val (p, zip) = withContext(Dispatchers.IO) { feed.download(f) }
+                // Something may have been armed or started while it downloaded.
+                switchBlocker()?.let { throw BadFirmware("$it, then download it again") }
+                feed.save(zip)
+                feed.taken()
+                use(p)
+                feedMessage = "✓ Firmware ready: ${f.label}. Update your boards below."
+            } catch (e: BadFirmware) { feedMessage = "✗ Firmware not changed: ${e.message}" }
+            catch (e: Exception) { feedMessage = "✗ Firmware not changed: couldn't download or save it (${e.message ?: e.javaClass.simpleName})" }
+            finally { downloading = false }
+        }
+    }
+
+    /** Back to the firmware built into the app. Boards keep what they run until they are flashed. */
+    fun useBuiltIn() {
+        if (downloading) return
+        switchBlocker()?.let { feedMessage = "✗ $it"; return }
+        try { feed.forget() } catch (e: java.io.IOException) { feedMessage = "✗ Couldn't remove the downloaded firmware: ${e.message}"; return }
+        use(null)
+        feedMessage = "Using the built-in firmware: box ${Bundle.box} · PyroLink ${Bundle.link}. To put it back on a board, plug it in by USB and use Flash…"
+    }
+
+    private fun use(p: FirmwarePackage?) {
+        val before = Bundle.current
+        Bundle.downloaded = p
+        if (!Bundle.current.sameTools(before)) checkTools()
+        devices.filter { it.checked }.forEach(::alertFor)
     }
 
     private suspend fun scanPorts() {
@@ -120,14 +197,14 @@ class FirmwareUpdater(private val fire: FireState, private val tools: Toolchain 
 
     private fun alertFor(d: UsbDevice) {
         if (!needsUpdate(d)) return
-        val key = "${d.path}:${d.kind}:${d.release}"
+        val key = "${d.path}:${d.kind}:${d.release}:${Bundle.releaseFor(d.kind)}"
         if (!alerted.add(key)) return
         fire.say("⬆ New firmware ${Bundle.releaseFor(d.kind)} for ${d.name} on ${d.path} (has ${d.release ?: "older"}) · Settings → Firmware updates")
     }
 
     private fun radioAlerts() {
         for (b in radioBoxesNeedingUpdate) {
-            if (alerted.add("radio:${b.no}:${b.release}"))
+            if (alerted.add("radio:${b.no}:${b.release}:${Bundle.box}"))
                 fire.say("⬆ ${b.label} runs firmware ${b.release ?: "older than 4.2"}; ${Bundle.box} is available — " +
                     (if (radioBlocker(b.no) == null) "update it over the radio in Fire panel → Firmware" else "plug it in by USB to update"))
         }

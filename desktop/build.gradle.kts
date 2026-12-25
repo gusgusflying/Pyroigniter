@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.gus.pyroigniter"
-val appVersion = "2.6.4"
+val appVersion = "2.6.5"
 version = appVersion
 
 // Bytecode for Java 17+, built with whatever JDK (17 or newer) runs Gradle.
@@ -18,7 +18,8 @@ java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaV
 
 dependencies {
     implementation(compose.desktop.currentOs)
-    implementation(compose.material3)
+    // Pinned: the installed apps have exactly this one, and an update file only fits an app with the same libraries.
+    implementation("org.jetbrains.compose.material3:material3:1.9.0-beta03")
     implementation(compose.materialIconsExtended)
     implementation("org.json:json:20240303")                       // same JSON API the Android app uses
     implementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")      // MP3 music tracks (WAV works without it)
@@ -99,7 +100,7 @@ dependencies {
     allPlatforms(compose.desktop.macos_x64)
     allPlatforms(compose.desktop.macos_arm64)
     allPlatforms(compose.desktop.linux_x64)
-    allPlatforms(compose.material3)
+    allPlatforms("org.jetbrains.compose.material3:material3:1.9.0-beta03")
     allPlatforms(compose.materialIconsExtended)
     allPlatforms("org.json:json:20240303")
     allPlatforms("com.googlecode.soundlibs:mp3spi:1.9.5.4")

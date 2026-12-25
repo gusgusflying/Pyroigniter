@@ -104,6 +104,15 @@ Try it in a dry run with "fired matches stay closed" (Settings → Testing / dry
 ## Firmware updates
 Fire panel → **Firmware**. The app carries box firmware **4.8.1** and PyroLink firmware **1.5.1**.
 
+**New firmware without an app update (2.6.5+):**
+- The app checks `firmware-updates/latest.json` on GitHub at start, every 6 h, and on **Check for firmware**. **Download firmware** fetches the box and PyroLink sources (about 60 kB); from then on the app flashes those. No board changes until you update it.
+- The download is checked: size, SHA-256, allowed file names (never a `PyroConfig.h`), and the version inside each sketch. If anything is off, the current firmware stays. As with app updates, trust is HTTPS to this GitHub repo; there is no signature.
+- It's compiled here with your own network key, box numbers and passkeys, which never leave the computer.
+- Firmware can't be switched while anything is armed, a show is running or a board is being flashed.
+- It's kept in `~/.local/share/pyroigniter-tools/firmware` and works offline. **Use built-in** goes back. A newer app with newer built-in firmware takes over by itself.
+- Firmware that needs a newer app, or other compiler versions, says so first.
+- **Publishing one** (from source): `python3 scripts/publish_firmware.py --notes "…"`; its header lists the steps. It goes live when `firmware-updates/` reaches `main`.
+
 **Setup, once:**
 1. Click **Install compiler**. It downloads the Arduino command-line compiler, the ESP32 board package 3.3.13, U8g2 and RadioLib: a ~1.2 GB download, ~4 GB on disk.
 2. They go in `~/.local/share/pyroigniter-tools`, separate from any Arduino IDE. App updates keep them; the Lubuntu uninstaller asks before deleting them.
@@ -232,6 +241,7 @@ desktop/
     desktop/ui/PlayerScreen.kt    the Player tab (+ post-fire results per cue)
     desktop/ui/FirmwareScreen.kt  Firmware panel: USB boards, update dialog, network settings, compiler output
     desktop/firmware/Firmware.kt  releases, bundled sketches, PyroConfig.h, USB probe, arduino-cli toolchain
+    desktop/firmware/FirmwareFeed.kt  firmware download from GitHub, package checks
     desktop/firmware/FirmwareUpdater.kt  USB watch, update alerts, guarded compile + upload, progress + log file
     desktop/ui/PanelTabs.kt       Connect tab, Settings tab (sections), App updates, Player settings
     desktop/update/AppUpdates.kt  .pyroupdate check / install / revert / restart, Downloads scan
