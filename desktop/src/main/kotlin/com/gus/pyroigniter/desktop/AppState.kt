@@ -91,6 +91,7 @@ class AppState(val storage: Storage = Storage()) {
         appUpdates.available?.let { fire.say("⬆ App update ${it.version} found · Settings → App updates") }
         // Online: on every start, then every 6 hours while the app stays open.
         while (true) {
+            firmware.checkFeed()
             val u = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { appUpdates.checkOnline() }
             if (u != null && appUpdates.available == null && u.version != announcedOnline) {
                 announcedOnline = u.version

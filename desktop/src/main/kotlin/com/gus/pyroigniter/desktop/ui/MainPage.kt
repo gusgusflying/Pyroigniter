@@ -126,7 +126,7 @@ fun MainHeader(state: AppState) {
         f.boxesOnLora.takeIf { it.isNotEmpty() && f.loraMode == LoraMode.AUTO }?.let { l -> Badge("⚠ ${l.joinToString(", ") { "Box ${it.no}" }} ON LoRa", Amber) }
         Badge(if (f.safetyOn) "SAFETY ON" else "SAFETY OFF", if (f.safetyOn) Green else Red)
         IconButton(onClick = { com.gus.pyroigniter.desktop.showHelp(state) }) { Text("?", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-        val updates = state.firmware.updateCount + if (state.appUpdates.available != null || state.appUpdates.online != null) 1 else 0
+        val updates = state.firmware.updateCount + (if (state.firmware.feed.online != null) 1 else 0) + if (state.appUpdates.available != null || state.appUpdates.online != null) 1 else 0
         Box {
             IconButton(onClick = { if (state.mainTab == MainTab.SETTINGS) state.goTo(MainTab.SHOWS) else state.goTo(MainTab.SETTINGS) }) {
                 Icon(Icons.Filled.Settings, "Settings", tint = if (state.mainTab == MainTab.SETTINGS) Accent else Color.White)

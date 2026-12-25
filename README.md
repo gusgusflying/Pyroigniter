@@ -100,8 +100,8 @@ Both use the same box firmware and show files.
 | `pcb/` | FB-8 firing board placement script (KiCad 7 Python) |
 | `enclosure/` | Box enclosure (CadQuery) |
 | `docs/` | Screens, master case concept, Play Store listing, privacy policy |
-| `scripts/` | OLED screen renderer, show-mailbox and OTA test harnesses |
-| `latest.json`, `apk/`, `desktop-updates/` | Live update feeds for the apps. Don't edit by hand. |
+| `scripts/` | OLED screen renderer, show-mailbox and OTA test harnesses, `publish_firmware.py` |
+| `latest.json`, `apk/`, `desktop-updates/`, `firmware-updates/` | Live update feeds for the apps. Don't edit by hand. |
 
 ## Building
 

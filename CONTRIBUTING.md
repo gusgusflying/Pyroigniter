@@ -17,7 +17,7 @@ Bug reports, fixes and hardware notes are welcome.
    - desktop: `cd desktop && ./gradlew test`;
    - Android: `cd android && ./gradlew testGithubReleaseUnitTest`.
 4. Bench test anything that touches arming or firing with bulbs or 2 Ω loads, and say so in the PR.
-5. Don't change `latest.json`, `apk/` or `desktop-updates/`. They are the live update feeds the apps read and
+5. Don't change `latest.json`, `apk/`, `desktop-updates/` or `firmware-updates/`. They are the live update feeds the apps read and
    are updated only with a release.
 
 Changes to the safety limits (arm key, timeouts, pulse length, channel limits) need a clear reason, and

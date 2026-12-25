@@ -1,5 +1,8 @@
 package com.gus.pyroigniter.desktop.firmware
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.fazecast.jSerialComm.SerialPort
 import java.io.File
 import java.net.URI
@@ -69,27 +72,25 @@ data class UsbDevice(
     val name get() = when (kind) { DevKind.BOX -> "Box ${boxNo ?: "?"}"; DevKind.LINK -> "PyroLink"; DevKind.UNKNOWN -> "ESP32" }
 }
 
-/** The firmware shipped inside this app (src/main/resources/firmware). */
+/**
+ * The firmware this app flashes: the set built into the app (src/main/resources/firmware), or a newer
+ * one downloaded from the firmware feed. Only [FirmwareUpdater] switches it, while nothing is live or being flashed.
+ */
 object Bundle {
-    private val manifest: Properties by lazy {
-        Properties().apply { Bundle::class.java.getResourceAsStream("/firmware/manifest.properties")?.use { load(it) } }
+    val builtIn: FirmwarePackage by lazy {
+        fun res(f: String) = Bundle::class.java.getResourceAsStream("/firmware/$f")?.use { it.readBytes() } ?: error("firmware file $f missing from the app")
+        val names = listOf("PyroIgniter/PyroIgniter.ino", "PyroIgniter/PyroNet.h", "PyroLink/PyroLink.ino", "PyroLink/PyroNet.h")
+        FirmwarePackage(Properties().apply { load(res(FirmwarePackage.MANIFEST).inputStream()) }, names.associateWith(::res))
     }
-    val box: String get() = manifest.getProperty("box", "0")
-    val link: String get() = manifest.getProperty("link", "0")
-    val esp32Core: String get() = manifest.getProperty("esp32Core", "3.3.13")
-    val libs: List<String> get() = listOf("U8g2@" + manifest.getProperty("u8g2", "2.36.19"), "RadioLib@" + manifest.getProperty("radiolib", "8.0.0"))
-    fun releaseFor(kind: DevKind) = if (kind == DevKind.LINK) link else box
+    var downloaded by mutableStateOf<FirmwarePackage?>(null); internal set
+    val current: FirmwarePackage get() = downloaded ?: builtIn
 
-    /** Copies one sketch (PyroIgniter or PyroLink) into a fresh folder named like the sketch. */
-    fun extract(kind: DevKind, into: File): File {
-        val name = if (kind == DevKind.LINK) "PyroLink" else "PyroIgniter"
-        val dir = File(into, name).apply { deleteRecursively(); mkdirs() }
-        for (f in listOf("$name.ino", "PyroNet.h")) {
-            val res = Bundle::class.java.getResourceAsStream("/firmware/$name/$f") ?: error("firmware file $f missing from the app")
-            res.use { File(dir, f).outputStream().use { o -> it.copyTo(o) } }
-        }
-        return dir
-    }
+    val box: String get() = current.box
+    val link: String get() = current.link
+    val esp32Core: String get() = current.esp32Core
+    val libs: List<String> get() = current.let { listOf("U8g2@" + it.u8g2, "RadioLib@" + it.radiolib) }
+    fun releaseFor(kind: DevKind) = current.releaseFor(kind)
+    fun extract(kind: DevKind, into: File): File = current.extract(kind, into)
 }
 
 /** What gets baked into a build (PyroConfig.h). Network key + Wi-Fi channel must match on every board. */
@@ -207,14 +208,16 @@ class Toolchain(private val root: File = defaultRoot()) {
     val cli: File? get() = ownCli.takeIf { it.canExecute() }
         ?: System.getenv("PATH")?.split(File.pathSeparator)?.map { File(it, "arduino-cli") }?.firstOrNull { it.canExecute() }
 
-    /** Compiler present, ESP32 core and libraries installed. */
+    /** Compiler present, and the exact ESP32 core and library versions the current firmware builds with. */
     fun ready(): Boolean {
         val c = cli ?: return false
         if (!config.exists()) return false
         val cores = run(listOf(c.path, "--config-file", config.path, "core", "list"), null).second
         val libs = run(listOf(c.path, "--config-file", config.path, "lib", "list"), null).second
-        return Regex("esp32:esp32\\s+${Regex.escape(Bundle.esp32Core)}").containsMatchIn(cores) &&
-            libs.contains("U8g2") && libs.contains("RadioLib")
+        fun has(list: String, name: String, version: String) =
+            Regex("^${Regex.escape(name)}\\s+${Regex.escape(version)}(\\s|$)", RegexOption.MULTILINE).containsMatchIn(list)
+        return has(cores, "esp32:esp32", Bundle.esp32Core) &&
+            Bundle.libs.all { has(libs, it.substringBefore('@'), it.substringAfter('@')) }
     }
 
     /** Downloads arduino-cli (if needed), the ESP32 core and the two libraries (~1.2 GB download, ~4 GB on disk, once). */

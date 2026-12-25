@@ -47,7 +47,7 @@ fun SettingsTab(state: AppState) {
             SettingsSection.entries.forEach { s ->
                 val on = state.settingsSection == s
                 val badge = when (s) {
-                    SettingsSection.FIRMWARE -> state.firmware.updateCount.takeIf { it > 0 }?.let { " ⬆$it" }
+                    SettingsSection.FIRMWARE -> state.firmware.updateCount.takeIf { it > 0 }?.let { " ⬆$it" } ?: state.firmware.feed.online?.let { " ⬆" }
                     SettingsSection.APP -> (state.appUpdates.available ?: state.appUpdates.online)?.let { " ⬆" }
                     SettingsSection.TESTING -> if (state.fire.testMode || state.fire.simulated) " ●" else null
                     else -> null
@@ -99,7 +99,7 @@ private fun AppUpdatePanel(state: AppState) {
         SectionTitle("App updates")
         Text("Running PyroIgniter ${a.running}" + if (a.runningUpdate) " (update, installed app is ${a.installed})" else "",
              color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text("Carries box firmware ${Bundle.box} and PyroLink firmware ${Bundle.link}.", color = Muted, fontSize = 12.sp)
+        Text("Carries box firmware ${Bundle.builtIn.box} and PyroLink firmware ${Bundle.builtIn.link}.", color = Muted, fontSize = 12.sp)
         a.online?.let { u ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
